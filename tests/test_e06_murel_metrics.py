@@ -11,6 +11,7 @@ import pytest
 
 from gapmoe.density.histogram_backend import MurelHistogram
 from gapmoe.density.histogram_tables import HistogramTables
+from e06_murel_oracle import RawMurelOracle, distance_quadrature_weights, weighted_quantile
 
 
 def _raw_density(x: np.ndarray, y: np.ndarray, value: np.ndarray, *, lower: float, upper: float) -> np.ndarray:
@@ -70,6 +71,12 @@ def _grid_evaluator(evaluator, coordinate: str):
     return jax.jit(lambda dl, ds, weights, grid: jax.vmap(lambda x: evaluator.densities(dl, ds, 3.0, x, weights)[1])(grid))
 
 
+def _oracle_grid(oracle, coordinate: str, dl: float, ds: float, weights: np.ndarray, grid: np.ndarray):
+    if coordinate == "mu":
+        return oracle.nearest(dl, ds, grid, 0.3, weights)[0]
+    return oracle.nearest(dl, ds, 3.0, grid, weights)[1]
+
+
 def _integral(
     evaluate_grid,
     dl: float,
@@ -91,7 +98,7 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
     queries = [(ds / 1000.0, dl / 1000.0) for ds in raw.ds_values for dl in raw.dl_values]
     queries += [(1.5, 0.5)]
     smooth_grids = {coordinate: _grid_evaluator(smooth, coordinate) for coordinate in ("mu", "phi")}
-    nearest_grids = {coordinate: _grid_evaluator(nearest, coordinate) for coordinate in ("mu", "phi")}
+    oracle = RawMurelOracle(raw)
 
     for ds, dl in queries:
         for weights in (*nonzero_groups, mixed):
@@ -122,13 +129,13 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
         phi_grid = jnp.asarray(np.linspace(-np.pi, np.pi, 21))
         np.testing.assert_allclose(
             np.asarray(smooth_grids["mu"](dl, ds, jnp.asarray(mixed), mu_grid)),
-            np.asarray(nearest_grids["mu"](dl, ds, jnp.asarray(mixed), mu_grid)),
+            _oracle_grid(oracle, "mu", dl, ds, mixed, np.asarray(mu_grid)),
             rtol=3e-6,
             atol=1e-12,
         )
         np.testing.assert_allclose(
             np.asarray(smooth_grids["phi"](dl, ds, jnp.asarray(mixed), phi_grid)),
-            np.asarray(nearest_grids["phi"](dl, ds, jnp.asarray(mixed), phi_grid)),
+            _oracle_grid(oracle, "phi", dl, ds, mixed, np.asarray(phi_grid)),
             rtol=3e-6,
             atol=1e-12,
         )
@@ -136,16 +143,19 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
     for coordinate in ("mu", "phi"):
         grid = np.linspace(1.0e-6, 80.0, 8193) if coordinate == "mu" else np.linspace(-np.pi, np.pi, 8193)
         for weights in nonzero_groups:
-            # Uniform distance nodes are the deterministic fixture's distance
-            # prior; this is independent quadrature over raw-table outputs.
             changes = []
-            for ds in np.linspace(1.0, 2.0, 9):
-                for dl in np.linspace(0.25, 0.75, 9):
+            distance_weights = []
+            quadrature = distance_quadrature_weights(
+                np.linspace(1.0, 2.0, 9), np.linspace(0.25, 0.75, 9)
+            )
+            for ds_index, ds in enumerate(np.linspace(1.0, 2.0, 9)):
+                for dl_index, dl in enumerate(np.linspace(0.25, 0.75, 9)):
                     smooth_values = smooth_grids[coordinate](dl, ds, jnp.asarray(weights), jnp.asarray(grid))
-                    nearest_values = nearest_grids[coordinate](dl, ds, jnp.asarray(weights), jnp.asarray(grid))
+                    nearest_values = _oracle_grid(oracle, coordinate, dl, ds, weights, grid)
                     changes.append(0.5 * np.trapezoid(np.abs(np.asarray(smooth_values) - np.asarray(nearest_values)), grid))
-            assert np.mean(changes) <= 0.05
-            assert np.quantile(changes, 0.95) <= 0.15
+                    distance_weights.append(quadrature[ds_index, dl_index])
+            assert np.average(changes, weights=distance_weights) <= 0.05
+            assert weighted_quantile(changes, distance_weights, 0.95) <= 0.15
 
     # Independently integrate each normalized conditional marginal before
     # forming its product.  With one ML quadrature node in this deterministic
@@ -168,9 +178,9 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
                     smooth_grids[coordinate], dl, ds, weights,
                     coordinate=coordinate, points=4_097,
                 )
-                nearest_product *= _integral(
-                    nearest_grids[coordinate], dl, ds, weights,
-                    coordinate=coordinate, points=4_097,
+                grid = np.linspace(1.0e-6, 80.0, 4_097) if coordinate == "mu" else np.linspace(-np.pi, np.pi, 4_097)
+                nearest_product *= np.trapezoid(
+                    _oracle_grid(oracle, coordinate, dl, ds, weights, grid), grid
                 )
             change = abs(smooth_product - nearest_product)
             marginal_changes.append(change)
@@ -185,9 +195,10 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
 
     # Distances are differentiable through a cell, and the two sides of each
     # tabulated boundary agree within the section-11.4 continuity budget.
-    eps = 1.0e-8
     # Probe every interior DL and DS boundary, not one representative edge.
     for boundary, fixed, is_dl in ((0.5, 1.5, True), (1.5, 0.5, False)):
+        local_spacing = 0.5 if is_dl else 1.0
+        eps = 1.0e-8 * local_spacing
         for coordinate, grid in (("mu", np.array([3.0])), ("phi", np.array([0.4]))):
             evaluate = smooth_grids[coordinate]
             if is_dl:
