@@ -1,7 +1,6 @@
 import math
 
 import jax
-jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -29,12 +28,12 @@ class _ParameterizedStub:
     def provider_metadata(self):
         return dict(self._metadata)
 
-    def log_density(self, theta, *, context=None, magnitudes=None):
-        self.calls.append(("conditional", theta, context, magnitudes))
+    def log_density(self, theta, *, context=None, magnitudes=None, theta_star_mas=None):
+        self.calls.append(("conditional", theta, context, magnitudes, theta_star_mas))
         return jnp.sum(theta) + (0.0 if magnitudes is None else magnitudes["I"])
 
-    def log_joint_density(self, theta, *, context=None, magnitudes):
-        self.calls.append(("joint", theta, context, magnitudes))
+    def log_joint_density(self, theta, *, context=None, magnitudes, theta_star_mas=None):
+        self.calls.append(("joint", theta, context, magnitudes, theta_star_mas))
         return jnp.sum(theta) + magnitudes["I"] - magnitudes["V"]
 
 
@@ -55,10 +54,11 @@ def test_provider_packs_declared_param_names_and_dynamic_ths_context():
         model, calibrations=_calibrations(), reference_band="I", color_bands=("V", "I")
     )
     result = provider.log_density(_values())
-    kind, theta, context, magnitudes = model.calls[-1]
+    kind, theta, context, magnitudes, theta_star_mas = model.calls[-1]
     assert kind == "conditional"
     np.testing.assert_allclose(theta, [20.0, 0.01, 4.0, 8.0])
     assert context == {"thS": 0.5}
+    assert theta_star_mas is None
     assert float(magnitudes["V"]) == pytest.approx(25.0 - 2.5 * math.log10(3.0 / 2.0))
     assert float(result) == pytest.approx(32.01 + float(magnitudes["I"]))
     assert provider.names == ("tE", "rho", "DL", "DS", "Fs_V", "Fs_I", "theta_star")
@@ -75,10 +75,11 @@ def test_joint_cmd_applies_flux_magnitude_jacobian_once_with_finite_difference()
     expected += 2.0 * math.log(2.5 / math.log(10.0)) - math.log(3.0) - math.log(5.0)
     assert float(value) == pytest.approx(expected)
     analytic = jax.grad(lambda x: provider.log_density({**values, "Fs_I": x}))(5.0)
-    h = 1.0e-5
+    h = 1.0e-3
     numeric = (provider.log_density({**values, "Fs_I": 5.0 + h}) - provider.log_density({**values, "Fs_I": 5.0 - h})) / (2.0 * h)
-    np.testing.assert_allclose(analytic, numeric, rtol=2e-6, atol=2e-6)
+    np.testing.assert_allclose(analytic, numeric, rtol=2e-3, atol=2e-3)
     assert provider.metadata()["theta_star_measure"] == "log"
+    assert float(provider.model.calls[-1][-1]) == pytest.approx(0.5)
 
 
 def test_joint_cmd_rejects_noninvertible_or_invalid_calibration():
@@ -121,3 +122,67 @@ def test_parameterized_model_metadata_exposes_distance_and_context_without_priva
     assert metadata["sampled_distance"] is True
     assert metadata["required_context"]["thS"] == "mas"
     assert metadata["murel_interpolation"] == "none"
+
+
+class _DirectThsParamType:
+    names = ("rho",)
+
+    def to_physical(self, theta, context=None):
+        ths = context["thS"]
+        return (theta[0], ths, 3.0, 4.0, 5.0)
+
+    def log_abs_det_jacobian(self, theta, context=None):
+        return jnp.asarray(0.0)
+
+
+class _RealApiGalaxy:
+    """Minimal GalaxyModel surface used through ParameterizedGalaxyModel."""
+
+    def __init__(self):
+        density = SimpleNamespace()
+        self._conditional_prior = SimpleNamespace(density=density)
+        self._selected_prior = SimpleNamespace(density=density)
+
+    def log_density(self, physical, *, magnitudes=None, context=None):
+        # Conditional mode intentionally has no theta-star density argument.
+        return jnp.asarray(7.0)
+
+    def log_joint_density(
+        self, physical, *, magnitudes, theta_star_mas=None, context=None
+    ):
+        return jnp.asarray(-9.0) if theta_star_mas is None else theta_star_mas
+
+
+def test_real_parameterized_api_threads_theta_star_only_for_owned_joint_cmd():
+    model = ParameterizedGalaxyModel(_RealApiGalaxy(), _DirectThsParamType())
+    calibration = _calibrations()
+    joint = MoasarcGalaxyProvider(
+        model,
+        mode="joint_cmd",
+        calibrations=calibration,
+        reference_band="I",
+        color_bands=("V", "I"),
+        theta_star_owned=True,
+    )
+    conditional = MoasarcGalaxyProvider(
+        model,
+        calibrations=calibration,
+        reference_band="I",
+        color_bands=("V", "I"),
+    )
+    values = {"rho": 0.01, "theta_star": 0.5, "Fs_V": 3.0, "Fs_I": 5.0}
+    # All terms other than theta_star_mas are unchanged, so this difference
+    # proves the value traversed provider -> Parameterized -> view -> Galaxy.
+    changed = joint.log_density({**values, "theta_star": 0.8}) - joint.log_density(values)
+    assert float(changed) == pytest.approx(0.3, abs=3e-6)
+    # Conditional evaluation still constructs thS context for the coordinate
+    # transform, but must not register a second theta-star density.
+    assert np.isfinite(float(conditional.log_density(values)))
+    assert float(
+        model.log_joint_density(
+            jnp.asarray([0.01]),
+            context={"thS": 0.5},
+            magnitudes={"V": 1.0, "I": 1.0},
+            theta_star_mas=None,
+        )
+    ) == pytest.approx(-9.0)

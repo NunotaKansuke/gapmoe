@@ -89,6 +89,8 @@ class MoasarcGalaxyProvider:
             raise ValueError("this GAPMOE parameterization requires theta_star_name for thS")
         if theta_star_owned and not needs_theta:
             raise ValueError("theta_star_owned requires a GAPMOE thS context")
+        if theta_star_owned and mode != "joint_cmd":
+            raise ValueError("theta_star_owned is supported only by joint_cmd providers")
         self.theta_star_name = theta_star_name if needs_theta else None
         self.theta_star_owned = bool(theta_star_owned)
         for key, unit in required_context.items():
@@ -157,7 +159,12 @@ class MoasarcGalaxyProvider:
         magnitudes, valid = self._magnitudes(values)
         if self.mode == "joint_cmd":
             result = self.model.log_joint_density(
-                theta, magnitudes=magnitudes, context=context
+                theta,
+                magnitudes=magnitudes,
+                context=context,
+                theta_star_mas=(
+                    values[self.theta_star_name] if self.theta_star_owned else None
+                ),
             )
             # The CMD density is with respect to two named magnitudes.  Its
             # coordinate map to (reference magnitude, colour) has determinant
@@ -169,7 +176,10 @@ class MoasarcGalaxyProvider:
                 result = result + jnp.log(2.5 / jnp.log(10.0)) - jnp.log(safe_flux)
         else:
             result = self.model.log_density(
-                theta, magnitudes=magnitudes, context=context
+                theta,
+                magnitudes=magnitudes,
+                context=context,
+                theta_star_mas=None,
             )
         return jnp.where(valid, result, -jnp.inf)
 
