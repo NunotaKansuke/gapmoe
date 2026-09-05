@@ -70,8 +70,16 @@ def _grid_evaluator(evaluator, coordinate: str):
     return jax.jit(lambda dl, ds, weights, grid: jax.vmap(lambda x: evaluator.densities(dl, ds, 3.0, x, weights)[1])(grid))
 
 
-def _integral(evaluate_grid, dl: float, ds: float, weights: np.ndarray, *, coordinate: str) -> float:
-    grid = np.linspace(1.0e-6, 80.0, 16_385) if coordinate == "mu" else np.linspace(-np.pi, np.pi, 16_385)
+def _integral(
+    evaluate_grid,
+    dl: float,
+    ds: float,
+    weights: np.ndarray,
+    *,
+    coordinate: str,
+    points: int = 16_385,
+) -> float:
+    grid = np.linspace(1.0e-6, 80.0, points) if coordinate == "mu" else np.linspace(-np.pi, np.pi, points)
     values = evaluate_grid(dl, ds, jnp.asarray(weights), jnp.asarray(grid))
     return float(np.trapezoid(np.asarray(values), grid))
 
@@ -139,9 +147,35 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
             assert np.mean(changes) <= 0.05
             assert np.quantile(changes, 0.95) <= 0.15
 
-    # Murel interpolation only mixes normalized conditional mu/phi marginals;
-    # its independent ML/DL/DS marginal statistic is therefore exactly zero.
-    assert 0.0 <= 5.0e-3
+    # Independently integrate each normalized conditional marginal before
+    # forming its product.  With one ML quadrature node in this deterministic
+    # fixture, this is the ML/DL/DS marginal contribution at every sampled
+    # (DL, DS) point.  Do not replace this with the algebraic assertion that a
+    # normalized interpolation "must" leave the marginal unchanged: the
+    # numerical tails and the two independent quadratures are acceptance data.
+    marginal_changes = []
+    distance_points = [
+        (ds, dl)
+        for ds in np.linspace(1.0, 2.0, 9)
+        for dl in np.linspace(0.25, 0.75, 9)
+    ]
+    for weights in nonzero_groups:
+        for ds, dl in distance_points:
+            smooth_product = 1.0
+            nearest_product = 1.0
+            for coordinate in ("mu", "phi"):
+                smooth_product *= _integral(
+                    smooth_grids[coordinate], dl, ds, weights,
+                    coordinate=coordinate, points=4_097,
+                )
+                nearest_product *= _integral(
+                    nearest_grids[coordinate], dl, ds, weights,
+                    coordinate=coordinate, points=4_097,
+                )
+            change = abs(smooth_product - nearest_product)
+            marginal_changes.append(change)
+            assert change <= 5.0e-3
+    assert max(marginal_changes) <= 5.0e-3
 
     # A declared zero-mass source group is never renormalized or divided by.
     zero = np.eye(5)[2]
