@@ -175,18 +175,31 @@ class Model:
 
         return self._model.prior(fn)
 
-    def log_density(self, theta, *, context=None, magnitudes=None):
-        return self._model.log_density(theta, context=context, magnitudes=magnitudes)
+    def log_density(self, theta, *, context=None, magnitudes=None, theta_star_mas=None):
+        return self._model.log_density(
+            theta,
+            context=context,
+            magnitudes=magnitudes,
+            theta_star_mas=theta_star_mas,
+        )
 
-    def log_joint_density(self, theta, *, magnitudes, context=None):
-        return self._model.log_joint_density(theta, magnitudes=magnitudes, context=context)
+    def log_joint_density(self, theta, *, magnitudes, context=None, theta_star_mas=None):
+        return self._model.log_joint_density(
+            theta,
+            magnitudes=magnitudes,
+            context=context,
+            theta_star_mas=theta_star_mas,
+        )
 
-    def log_density_batch(self, theta, *, context=None, magnitudes=None, joint=False):
+    def log_density_batch(
+        self, theta, *, context=None, magnitudes=None, joint=False, theta_star_mas=None
+    ):
         return self._model.log_density_batch(
             theta,
             context=context,
             magnitudes=magnitudes,
             joint=joint,
+            theta_star_mas=theta_star_mas,
         )
 
     def is_valid(self, theta, *, context=None):
