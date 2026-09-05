@@ -242,6 +242,52 @@ class ParameterizedGalaxyModel:
     def names(self):
         return tuple(self.param_type.names)
 
+    def provider_metadata(self) -> dict[str, Any]:
+        """Return the sampler-independent facts needed by an outer adapter.
+
+        This intentionally exposes only immutable *descriptions* of the
+        parameterization.  In particular an integration package must not look
+        through ``_selected_prior`` or infer the distance/interpolation policy
+        from implementation details when deciding whether a route is HMC safe.
+        """
+
+        galaxy_metadata = getattr(self.galaxy, "provider_metadata", None)
+        galaxy_metadata = galaxy_metadata() if callable(galaxy_metadata) else {}
+        if not isinstance(galaxy_metadata, Mapping):
+            galaxy_metadata = {}
+        interpolation = galaxy_metadata.get("murel_interpolation", "none")
+        # ``smooth`` was used by the design document before the concrete
+        # available-corner implementation was named ``bilinear``.
+        if interpolation == "smooth":
+            interpolation = "bilinear"
+        units = dict(galaxy_metadata.get("units", {}))
+        standard_units = {
+            "t0": "day", "tE": "day", "u0": "dimensionless",
+            "rho": "dimensionless", "q": "dimensionless",
+            "s": "dimensionless", "alpha": "rad", "DL": "kpc",
+            "DS": "kpc", "piEN": "dimensionless",
+            "piEE": "dimensionless", "thE": "mas",
+        }
+        for name in self.names:
+            units.setdefault(name, standard_units.get(name, "unknown"))
+        requires_theta_star = "rho" in self.names
+        requires_vearth = "piEN" in self.names or "piEE" in self.names
+        return {
+            "param_names": self.names,
+            "units": units,
+            "include_event_rate": bool(galaxy_metadata.get("include_event_rate", False)),
+            "murel_interpolation": interpolation,
+            # A rho/thetaE route may integrate distance internally even when
+            # its implementation does not advertise a special boolean.  The
+            # public ParamType names are the stable fact: only explicit DL or
+            # DS entries can cross a murel distance-cell boundary in HMC.
+            "sampled_distance": "DL" in self.names or "DS" in self.names,
+            "required_context": {
+                "thS": "mas" if requires_theta_star else None,
+                "vEarth": "AU/yr (N,E)" if requires_vearth else None,
+            },
+        }
+
     def prior(self, fn):
         """Add a JAX-compatible prior inside hidden-physical integration."""
 
