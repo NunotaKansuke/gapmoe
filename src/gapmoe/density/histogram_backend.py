@@ -590,8 +590,9 @@ class MurelHistogram:
         wsum = w00 + w01 + w10 + w11
         p_mu = w00 * p00_mu + w01 * p01_mu + w10 * p10_mu + w11 * p11_mu
         p_phi = w00 * p00_phi + w01 * p01_phi + w10 * p10_phi + w11 * p11_phi
-        p_mu = jnp.where(wsum > 0.0, p_mu / wsum, 0.0)
-        p_phi = jnp.where(wsum > 0.0, p_phi / wsum, 0.0)
+        safe_wsum = jnp.where(wsum > 0.0, wsum, 1.0)
+        p_mu = jnp.where(wsum > 0.0, p_mu / safe_wsum, 0.0)
+        p_phi = jnp.where(wsum > 0.0, p_phi / safe_wsum, 0.0)
         valid = in_ds & in_dl & (wsum > 0.0)
         return jnp.where(valid, p_mu, 0.0), jnp.where(valid, p_phi, 0.0)
 
@@ -618,7 +619,8 @@ class MurelHistogram:
         w11 = w_ds * w_dl * v11
         wsum = w00 + w01 + w10 + w11
         p_mu = w00 * p00_mu + w01 * p01_mu + w10 * p10_mu + w11 * p11_mu
-        p_mu = jnp.where(wsum > 0.0, p_mu / wsum, 0.0)
+        safe_wsum = jnp.where(wsum > 0.0, wsum, 1.0)
+        p_mu = jnp.where(wsum > 0.0, p_mu / safe_wsum, 0.0)
         valid = in_ds & in_dl & (wsum > 0.0)
         return jnp.where(valid, p_mu, 0.0)
 
