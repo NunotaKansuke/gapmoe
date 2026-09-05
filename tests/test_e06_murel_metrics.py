@@ -95,6 +95,19 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
             values = smooth_grids[coordinate](dl, ds, jnp.asarray(mixed), jnp.asarray(grid))
             assert float(np.min(values)) >= -1.0e-14
 
+    # Reverse AD is checked independently of the JVP below at every original
+    # pair centre and every cell midpoint, for every populated source group.
+    for ds, dl in queries:
+        for weights in nonzero_groups:
+            for index in (0, 1):
+                reverse = jax.grad(
+                    lambda distances: smooth.densities(
+                        distances[0], distances[1], 3.0, 0.4,
+                        jnp.asarray(weights),
+                    )[index]
+                )(jnp.asarray([dl, ds]))
+                assert np.all(np.isfinite(np.asarray(reverse)))
+
     for ds, dl in [(ds / 1000.0, dl / 1000.0) for ds in raw.ds_values for dl in raw.dl_values]:
         # The original-node fixture grid covers both interpolated marginals.
         mu_grid = jnp.asarray(np.linspace(0.25, 12.0, 21))
@@ -132,11 +145,17 @@ def test_e06_smooth_source_group_quadrature_node_parity_and_change_budget(groupe
     # Distances are differentiable through a cell, and the two sides of each
     # tabulated boundary agree within the section-11.4 continuity budget.
     eps = 1.0e-8
-    for coordinate, grid in (("mu", np.array([3.0])), ("phi", np.array([0.4]))):
-        evaluate = smooth_grids[coordinate]
-        left = float(evaluate(0.5 - eps, 1.5, jnp.asarray(mixed), jnp.asarray(grid))[0])
-        right = float(evaluate(0.5 + eps, 1.5, jnp.asarray(mixed), jnp.asarray(grid))[0])
-        assert abs(left - right) <= 1.0e-6 * max(1.0, abs(left), abs(right))
+    # Probe every interior DL and DS boundary, not one representative edge.
+    for boundary, fixed, is_dl in ((0.5, 1.5, True), (1.5, 0.5, False)):
+        for coordinate, grid in (("mu", np.array([3.0])), ("phi", np.array([0.4]))):
+            evaluate = smooth_grids[coordinate]
+            if is_dl:
+                left = float(evaluate(boundary - eps, fixed, jnp.asarray(mixed), jnp.asarray(grid))[0])
+                right = float(evaluate(boundary + eps, fixed, jnp.asarray(mixed), jnp.asarray(grid))[0])
+            else:
+                left = float(evaluate(fixed, boundary - eps, jnp.asarray(mixed), jnp.asarray(grid))[0])
+                right = float(evaluate(fixed, boundary + eps, jnp.asarray(mixed), jnp.asarray(grid))[0])
+            assert abs(left - right) <= 1.0e-6 * max(1.0, abs(left), abs(right))
     for index in (0, 1):
         value, tangent = jax.jvp(
             lambda distances: smooth.densities(distances[0], distances[1], 3.0, 0.4, jnp.asarray(mixed))[index],
