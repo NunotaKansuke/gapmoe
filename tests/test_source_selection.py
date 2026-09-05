@@ -498,3 +498,20 @@ def test_source_group_murel_histogram_reweights_kinematics(tmp_path: Path) -> No
     jax_mu, jax_phi = jax_murel.densities(0.5, 1.0, 5.0, -1.0, np.array([0.0, 1.0, 0.0, 0.0, 0.0]))
     assert float(jax_mu) == pytest.approx(0.9)
     assert float(jax_phi) == pytest.approx(0.9)
+
+    # E06: available-corner interpolation supports source groups; at an
+    # original table node it has exact nearest-node parity and a zero-mass
+    # group stays zero rather than causing a division by zero.
+    smooth = BackendMurelHistogram.from_tables(
+        SimpleNamespace(murel=murel), interpolation="bilinear"
+    )
+    smooth_mu, smooth_phi = smooth.densities(
+        0.5, 1.0, 5.0, -1.0, np.array([0.0, 1.0, 0.0, 0.0, 0.0])
+    )
+    zero_mu, zero_phi = smooth.densities(
+        0.5, 1.0, 5.0, -1.0, np.zeros(5)
+    )
+    assert float(smooth_mu) == pytest.approx(0.9)
+    assert float(smooth_phi) == pytest.approx(0.9)
+    assert float(zero_mu) == pytest.approx(0.0)
+    assert float(zero_phi) == pytest.approx(0.0)

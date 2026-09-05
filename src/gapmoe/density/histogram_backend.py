@@ -261,8 +261,15 @@ class CmdPriorEvaluator:
         j0 = jnp.maximum(0, j1 - 1)
         x0, x1 = self.reference_centers[i0], self.reference_centers[i1]
         y0, y1 = self.color_centers[j0], self.color_centers[j1]
-        tx = jnp.where(i0 == i1, 0.0, (reference - x0) / (x1 - x0))
-        ty = jnp.where(j0 == j1, 0.0, (color - y0) / (y1 - y0))
+        # ``where`` does not prevent its operands from being evaluated under
+        # reverse AD.  At a clipped boundary x0==x1 (or y0==y1), so first make
+        # the denominator safe; only then mask the out-of-support result.
+        # This preserves the in-range bilinear derivative while ensuring that
+        # an invalid CMD location has exactly zero, finite derivative.
+        dx = jnp.where(i0 == i1, 1.0, x1 - x0)
+        dy = jnp.where(j0 == j1, 1.0, y1 - y0)
+        tx = jnp.where(i0 == i1, 0.0, (reference - x0) / dx)
+        ty = jnp.where(j0 == j1, 0.0, (color - y0) / dy)
         columns = self.component_to_column
         valid_component = columns >= 0
         safe_columns = jnp.maximum(columns, 0)
@@ -317,8 +324,6 @@ class MurelHistogram:
     ) -> "MurelHistogram":
         if interpolation not in {"nearest", "bilinear"}:
             raise ValueError("murel interpolation must be 'nearest' or 'bilinear'")
-        if density.murel.has_source_groups and interpolation == "bilinear":
-            raise ValueError("bilinear interpolation is not yet available for source-group murel histograms")
 
         blocks = []
         for pair in density.murel.pairs:
@@ -408,7 +413,9 @@ class MurelHistogram:
         if source_group_weights is None:
             source_group_weights = jnp.array([1.0, 0.0, 0.0, 0.0, 0.0])
         if self.interpolation == "bilinear":
-            p_mu, p_phi = self._bilinear_densities(dl_kpc, ds_kpc, mu, phi)
+            p_mu, p_phi = self._bilinear_densities(
+                dl_kpc, ds_kpc, mu, phi, source_group_weights
+            )
             valid = (dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (mu > 0.0)
             return jnp.where(valid, p_mu, 0.0), jnp.where(valid, p_phi, 0.0)
 
@@ -426,7 +433,9 @@ class MurelHistogram:
         if source_group_weights is None:
             source_group_weights = jnp.array([1.0, 0.0, 0.0, 0.0, 0.0])
         if self.interpolation == "bilinear":
-            p_mu = self._bilinear_mu_density(dl_kpc, ds_kpc, mu)
+            p_mu = self._bilinear_mu_density(
+                dl_kpc, ds_kpc, mu, source_group_weights
+            )
             return jnp.where((dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (mu > 0.0), p_mu, 0.0)
 
         idx = self._nearest_pair_index(dl_kpc, ds_kpc)
@@ -562,16 +571,17 @@ class MurelHistogram:
         ds_kpc: float,
         mu: float,
         phi: float,
+        source_group_weights: jnp.ndarray,
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
         ds_pc = ds_kpc * 1000.0
         dl_pc = dl_kpc * 1000.0
         ds0, ds1, w_ds, in_ds = _bracket(self.ds_values, ds_pc)
         dl0, dl1, w_dl, in_dl = _bracket(self.dl_values, dl_pc)
 
-        p00_mu, p00_phi, v00 = self._densities_at_grid(ds0, dl0, mu, phi)
-        p01_mu, p01_phi, v01 = self._densities_at_grid(ds0, dl1, mu, phi)
-        p10_mu, p10_phi, v10 = self._densities_at_grid(ds1, dl0, mu, phi)
-        p11_mu, p11_phi, v11 = self._densities_at_grid(ds1, dl1, mu, phi)
+        p00_mu, p00_phi, v00 = self._densities_at_grid(ds0, dl0, mu, phi, source_group_weights)
+        p01_mu, p01_phi, v01 = self._densities_at_grid(ds0, dl1, mu, phi, source_group_weights)
+        p10_mu, p10_phi, v10 = self._densities_at_grid(ds1, dl0, mu, phi, source_group_weights)
+        p11_mu, p11_phi, v11 = self._densities_at_grid(ds1, dl1, mu, phi, source_group_weights)
 
         w00 = (1.0 - w_ds) * (1.0 - w_dl) * v00
         w01 = (1.0 - w_ds) * w_dl * v01
@@ -590,16 +600,17 @@ class MurelHistogram:
         dl_kpc: float,
         ds_kpc: float,
         mu: float,
+        source_group_weights: jnp.ndarray,
     ) -> jnp.ndarray:
         ds_pc = ds_kpc * 1000.0
         dl_pc = dl_kpc * 1000.0
         ds0, ds1, w_ds, in_ds = _bracket(self.ds_values, ds_pc)
         dl0, dl1, w_dl, in_dl = _bracket(self.dl_values, dl_pc)
 
-        p00_mu, v00 = self._mu_density_at_grid(ds0, dl0, mu)
-        p01_mu, v01 = self._mu_density_at_grid(ds0, dl1, mu)
-        p10_mu, v10 = self._mu_density_at_grid(ds1, dl0, mu)
-        p11_mu, v11 = self._mu_density_at_grid(ds1, dl1, mu)
+        p00_mu, v00 = self._mu_density_at_grid(ds0, dl0, mu, source_group_weights)
+        p01_mu, v01 = self._mu_density_at_grid(ds0, dl1, mu, source_group_weights)
+        p10_mu, v10 = self._mu_density_at_grid(ds1, dl0, mu, source_group_weights)
+        p11_mu, v11 = self._mu_density_at_grid(ds1, dl1, mu, source_group_weights)
 
         w00 = (1.0 - w_ds) * (1.0 - w_dl) * v00
         w01 = (1.0 - w_ds) * w_dl * v01
@@ -617,12 +628,13 @@ class MurelHistogram:
         dl_index: jnp.ndarray,
         mu: float,
         phi: float,
+        source_group_weights: jnp.ndarray,
     ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
         idx = self.grid_index[ds_index, dl_index]
         valid = idx >= 0
         safe_idx = jnp.maximum(idx, 0)
-        p_mu = _interp_padded(mu, self.mu_x[safe_idx], self.mu_y[safe_idx], self.mu_len[safe_idx])
-        p_phi = _interp_padded(_wrap_phi(phi), self.phi_x[safe_idx], self.phi_y[safe_idx], self.phi_len[safe_idx])
+        p_mu = _interp_padded_group(mu, self.mu_x[safe_idx], self.source_mu_y[safe_idx], self.mu_len[safe_idx], source_group_weights)
+        p_phi = _interp_padded_group(_wrap_phi(phi), self.phi_x[safe_idx], self.source_phi_y[safe_idx], self.phi_len[safe_idx], source_group_weights)
         return jnp.where(valid, p_mu, 0.0), jnp.where(valid, p_phi, 0.0), valid
 
     def _mu_density_at_grid(
@@ -630,11 +642,12 @@ class MurelHistogram:
         ds_index: jnp.ndarray,
         dl_index: jnp.ndarray,
         mu: float,
+        source_group_weights: jnp.ndarray,
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
         idx = self.grid_index[ds_index, dl_index]
         valid = idx >= 0
         safe_idx = jnp.maximum(idx, 0)
-        p_mu = _interp_padded(mu, self.mu_x[safe_idx], self.mu_y[safe_idx], self.mu_len[safe_idx])
+        p_mu = _interp_padded_group(mu, self.mu_x[safe_idx], self.source_mu_y[safe_idx], self.mu_len[safe_idx], source_group_weights)
         return jnp.where(valid, p_mu, 0.0), valid
 
 
