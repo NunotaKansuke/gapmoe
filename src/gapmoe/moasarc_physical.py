@@ -158,8 +158,98 @@ def load_gapmoe_galaxy_model(
     )
 
 
+class GapmoeFlowDensityProvider:
+    """Expose a rate-included ``FlowDensity`` as a MOASARC prior provider.
+
+    The Flow density is a function of the decoded ``(ML, DL, DS, mu_N, mu_E)``
+    only, so no source-flux calibration is involved.
+    """
+
+    names = ("ML", "DL", "DS", "mu_N", "mu_E")
+
+    def __init__(self, density, *, release="custom"):
+        if not callable(getattr(density, "log_density", None)):
+            raise TypeError("density must expose log_density(ML, DL, DS, mu_N, mu_E)")
+        if not getattr(density, "event_rate_included", False):
+            raise ValueError("the MOASARC Flow provider requires a rate-included Flow density")
+        self.density = density
+        self.release = str(release)
+
+    def log_density(self, values):
+        return self.density.log_density(*(values[name] for name in self.names))
+
+    def metadata(self):
+        return {
+            "mode": "conditional",
+            "include_event_rate": True,
+            "murel_interpolation": "none",
+            "sampled_distance": True,
+            "theta_star_owned": False,
+            "units": {
+                "ML": "Msun", "DL": "kpc", "DS": "kpc",
+                "mu_N": "mas/yr", "mu_E": "mas/yr",
+            },
+            "provider_role": "physical_density_only",
+            "gapmoe_api": "FlowDensity.log_density(ML, DL, DS, mu_N, mu_E)",
+            "backend": "flow",
+            "flow_release": self.release,
+        }
+
+
+def load_gapmoe_flow_density(
+    l_deg: float,
+    b_deg: float,
+    *,
+    release: str = "rate-included-v1",
+    package: str | Path | None = None,
+    flow_relu_beta: float = 0.0,
+):
+    """Load the bundled (or ``package``-directory) rate-included Flow at (l, b).
+
+    The released weights are float32.  They are deserialized with x64
+    disabled (Equinox cannot load float32 weights into a float64 template)
+    and x64 is restored afterwards, so the returned density is evaluated in
+    whatever precision the caller runs.  ``flow_relu_beta > 0`` smooths the
+    trained ReLU with a softplus of that sharpness.
+    """
+
+    import jax
+
+    from gapmoe.density.flow_backend import EventKernelFlow, FlowDensity
+    from gapmoe.flow_package import FlowPackage
+    from gapmoe.flow_source_grid import FlowSourceDistanceGrid
+
+    flow_package = FlowPackage.open(package) if package is not None else FlowPackage.bundled(release)
+    manifest = flow_package.manifest
+    if not manifest.event_rate_included:
+        raise ValueError("a rate-included Flow release is required")
+    if not (
+        manifest.l_range_deg[0] <= l_deg <= manifest.l_range_deg[1]
+        and manifest.b_range_deg[0] <= b_deg <= manifest.b_range_deg[1]
+    ):
+        raise ValueError(
+            f"sightline (l, b)=({l_deg}, {b_deg}) is outside Flow release {manifest.release!r}"
+        )
+    source = FlowSourceDistanceGrid.load_npz(flow_package.source_distance_grid_path).at(l_deg, b_deg)
+    x64 = bool(jax.config.jax_enable_x64)
+    jax.config.update("jax_enable_x64", False)
+    try:
+        kernel = EventKernelFlow.load(flow_package.event_kernel_path)
+    finally:
+        jax.config.update("jax_enable_x64", x64)
+    if flow_relu_beta > 0.0:
+        kernel = kernel.with_smooth_relu(flow_relu_beta)
+    density = FlowDensity(
+        kernel=kernel, distance=source.distance, l_deg=l_deg, b_deg=b_deg,
+        event_rate_included=True,
+    )
+    return GapmoeFlowDensityProvider(density, release=manifest.release)
+
+
 __all__ = [
     "EventPhotometricCalibration",
+    "GapmoeFlowDensityProvider",
     "GapmoePhysicalDensityProvider",
+    "load_gapmoe_flow_density",
     "load_gapmoe_galaxy_model",
 ]
