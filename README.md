@@ -9,6 +9,14 @@ The current stable backend is histogram based. Normalizing-flow work is kept on
 the separate `codex/flow-experimental` branch and is not a dependency of the
 main package.
 
+## Publication
+
+`gapmoe` is described in:
+
+> Nunota, K., & Masuda, K. (2026). [“A Bayesian Inference Framework for Binary
+> Lens Events Fully Incorporating Higher-Order Effects”](https://doi.org/10.3847/1538-3881/aeacc7).
+> *The Astronomical Journal*. [arXiv:2609.36673](https://arxiv.org/abs/2609.36673).
+
 ## Install
 
 ```bash
