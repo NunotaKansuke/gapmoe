@@ -74,6 +74,8 @@ for the required parameterization context and complete examples.
 
 ## Development
 
+This project is developed with assistance from OpenAI Codex and Anthropic Claude.
+
 ```bash
 pytest -q
 sphinx-build -W -b html docs docs/_build/html
