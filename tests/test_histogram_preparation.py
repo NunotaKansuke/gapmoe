@@ -89,3 +89,28 @@ def test_common_preparation_and_adaptive_counts(tmp_path):
         grids.append((table.mass.log_mass, distance.distance_pc, rows[:, :4]))
     for a, b in zip(*grids):
         np.testing.assert_allclose(a, b, atol=6e-7)
+
+
+def test_native_source_cmd_survival_and_radius(tmp_path):
+    pytest.importorskip("gapmoe_synthpop")
+    pd = pytest.importorskip("pandas")
+    from gapmoe_synthpop.histogram import _save_source_cmd
+    from gapmoe.source_selection import CmdCoordinates, CmdPriorTable
+
+    rows = pd.DataFrame(
+        {
+            "component": [8, 8],
+            "_absolute_V": [4.0, np.nan],
+            "_absolute_I": [3.0, np.nan],
+            "_radius_rsun": [2.0, np.nan],
+            "number": [1.0, 3.0],
+        }
+    )
+    _save_source_cmd(tmp_path, rows, CmdCoordinates("I", "V", "I"))
+    t = CmdPriorTable.load_npz(tmp_path / "cmd_prior.npz")
+    a = np.diff(t.reference_edges)[:, None] * np.diff(t.color_edges)
+    np.testing.assert_allclose((a * t.density_by_component[8]).sum(), 0.25)
+    np.testing.assert_allclose(
+        (a * t.log_radius_moment_by_component[8]).sum(), 0.25 * np.log(2.0)
+    )
+    assert np.all(t.density_by_component[:8] == 0)

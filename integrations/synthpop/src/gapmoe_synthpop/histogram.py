@@ -126,7 +126,65 @@ def _motion(stream, field, settings, mapping, rng):
         raise ValueError("no supported foreground pair on the motion grid")
 
 
-def prepare_inputs(stage, field, cfg, mass_edges, stars_per_component, component_map):
+def _save_source_cmd(stage, stars, coordinates):
+    from gapmoe.model import _default_reference_edges, _default_color_edges
+    from gapmoe.source_selection import CmdPriorTable, IsochroneSampleGrid
+
+    from dataclasses import replace
+
+    edges = _default_reference_edges(), _default_color_edges()
+    grids = {}
+    fractions = []
+    for component in range(len(COMPONENT_NAMES)):
+        rows = stars[stars.component == component]
+        mags = {b: rows["_absolute_" + b].to_numpy() for b in coordinates.bands}
+        radius = rows["_radius_rsun"].to_numpy()
+        weights = rows.number.to_numpy()
+        valid = (
+            np.isfinite(radius)
+            & (radius > 0)
+            & np.all(np.isfinite(list(mags.values())), axis=0)
+        )
+        mags = {b: values[valid] for b, values in mags.items()}
+        grids[component] = IsochroneSampleGrid(mags, radius[valid], weights[valid])
+        ref, colour = coordinates.absolute_values(mags)
+        inside = (
+            (ref >= edges[0][0])
+            & (ref <= edges[0][-1])
+            & (colour >= edges[1][0])
+            & (colour <= edges[1][-1])
+        )
+        fractions.append(
+            weights[valid][inside].sum() / weights.sum() if weights.sum() else 0.0
+        )
+    table = CmdPriorTable.from_isochrone_samples(
+        grids,
+        coordinates,
+        reference_edges=edges[0],
+        color_edges=edges[1],
+        metadata={"generator": "SynthPop"},
+    )
+    # Dark and out-of-chart sources count in the distance table. Preserve
+    # their missing probability in the CMD, including for sparse components.
+    area = np.diff(edges[0])[:, None] * np.diff(edges[1])
+    integral = np.sum(table.density_by_component * area, axis=(1, 2))
+    scale = np.divide(
+        fractions, integral, where=integral > 0, out=np.zeros_like(integral)
+    )[:, None, None]
+    table = replace(
+        table,
+        density_by_component=table.density_by_component * scale,
+        log_radius_moment_by_component=table.log_radius_moment_by_component * scale,
+        log_radius_square_moment_by_component=table.log_radius_square_moment_by_component
+        * scale,
+        metadata={**table.metadata, "probability_inside_grid_by_component": fractions},
+    )
+    table.save_npz(stage / "cmd_prior.npz")
+
+
+def prepare_inputs(
+    stage, field, cfg, mass_edges, stars_per_component, component_map, coordinates=None
+):
     from .tables import _HUSTON, _sample_stars
 
     if (
@@ -142,14 +200,33 @@ def prepare_inputs(stage, field, cfg, mass_edges, stars_per_component, component
         cfg.distance_max_pc / 1000,
     ]
     mapping = _HUSTON if component_map is None else component_map
+    bands = coordinates.bands if coordinates is not None else ()
+    shared = field._source is field._lens
+    if bands:
+        source = field._source
+        if source.model.parms.maglim[-1] != "keep" or any(
+            np.any(floor > pop.min_mass)
+            for pop, floor in zip(source.model.populations, source.mass_limits)
+        ):
+            raise ValueError(
+                "prepare intrinsic source_bands with maglim action 'keep' and no low-mass trimming; apply apparent cuts in inference"
+            )
+        for pop in source.model.populations:
+            if not set(bands).issubset(pop.bands):
+                raise ValueError(
+                    "source_bands must be in the native SynthPop chosen_bands"
+                )
     lens, lens_rho, all_rho = _sample_stars(
-        field._lens, edges, stars_per_component, mapping
+        field._lens, edges, stars_per_component, mapping, bands if shared else ()
     )
-    source_rho = (
-        lens_rho
-        if field._source is field._lens
-        else _sample_stars(field._source, edges, stars_per_component, mapping)[1]
-    )
+    if shared:
+        source_stars, source_rho = lens, lens_rho
+    else:
+        source_stars, source_rho, _ = _sample_stars(
+            field._source, edges, stars_per_component, mapping, bands
+        )
+    if bands:
+        _save_source_cmd(stage, source_stars, coordinates)
     w = lens.number.to_numpy()
     logmass = np.log10(lens.Mass.to_numpy())
     if np.any((logmass < mass_edges[0]) | (logmass > mass_edges[-1])):

@@ -97,3 +97,47 @@ Here the magnitudes are dereddened. The stellar-model covariance is in band
 magnitudes, and the measurement covariance is in (V-I, I), both in mag squared.
 The standalone mixture conditions on photometry with a flat reference prior
 in log angular radius.
+
+Choosing the stellar population at preparation
+----------------------------------------------
+
+Pass the foreground galaxy and the two source bands (blue, red) to Histogram.prepare.
+The red band is the reference magnitude. GAPMOE prepares the intrinsic CMD and
+conditional log-radius moments once and loads them from cmd_prior.npz at inference::
+
+    backend = Histogram.prepare("runs/field", galaxy="koshimoto", l=l, b=b,
+                                source_bands=("Vmag", "Imag"))
+    galaxy = Model(param_type, backend=backend, l=l, b=b, extinction=extinction)
+
+For Koshimoto the stellar tracks, component population prior and IMF quadrature
+come from genulens' forward-source API. This is an optional stellar prediction
+added to the event histogram. Omitting source_bands prepares only the event
+tables. An explicit built Isochrone or StellarModel.population can override the
+prepared CMD. For the same genulens population and bands, a built source can
+also be reused across sightlines by passing it to Model(source=...).
+
+For a SynthPopEvents field use native band names, for example ("Z087","W146").
+Configure the source with those chosen_bands, a sufficiently faint maglim with
+action "keep", no low-mass trimming, and log_R (or log_L and log_Teff) in
+opt_iso_props. Apply apparent magnitude selection at inference. The table
+uses the source field's selected native stellar rows, photometric system and
+physical count weights. Intrinsic magnitudes exclude distance and extinction.
+The CMD is averaged within each component along the prepared sightline. The
+finite number of luminous stars in brief evolutionary phases limits its precision.
+
+Choosing source photometry in MOASARC
+-------------------------------------
+
+After photometry(), attach the galaxy at inference::
+
+    model.galactic_prior(galaxy, source_photometry="conditional",
+                         calibrations=calibrations, source_context=context,
+                         source_from_provider=True)
+
+With "conditional" the event and optional radius are conditioned on the
+calibrated source fluxes. Declare separate proper priors for sampled fluxes.
+With "joint_cmd" the galaxy supplies their CMD prior and the flux-coordinate
+Jacobian. source_from_provider=True registers the population radius and, in
+joint mode, the flux supports. For an empirical radius set source_from_provider
+to False, call model.theta_star(relation), and in joint mode declare CmdFluxSupport
+for each calibrated flux. The photometric likelihood is used in all four cases.

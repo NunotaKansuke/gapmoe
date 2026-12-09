@@ -69,7 +69,7 @@ class _Field:
         return np.array([np.diff(np.interp(edges**3, native**3, np.r_[0, counts.cumsum()]))
                          for native, counts in self.profiles])
 
-    def stars(self, distance, components):
+    def stars(self, distance, components, *, source_bands=()):
         import pandas as pd
         from synthpop.constants import COL_NAMES, REQ_ISO_PROPS
 
@@ -89,7 +89,20 @@ class _Field:
                                                         self.mass_limits[i][shell], pop.max_mass))
             coords = np.column_stack((d, l, b))
             inner = native[shell]
+            if source_bands:
+                intrinsic = {b: np.array(props[b], copy=True) for b in source_bands}
+                if "log_R" in props:
+                    radius = 10.0 ** props["log_R"]
+                elif "log_L" in props and "log_Teff" in props:
+                    radius = 10.0 ** (0.5 * props["log_L"] - 2 * props["log_Teff"]) * 5772.0**2
+                else:
+                    raise ValueError("configure SynthPop opt_iso_props with log_R or log_L and log_Teff")
             mags, extinction = pop.extract_magnitudes(inner, coords, mag, props, inside, unevolved)
+            if source_bands:
+                for band in source_bands:
+                    hidden = inside & ~unevolved & np.isfinite(intrinsic[band]) & ~np.isfinite(mags[:, list(pop.bands).index(band)])
+                    if np.any(hidden):
+                        raise ValueError("SynthPop maglim masks luminous source photometry; use a fainter limit for the intrinsic CMD")
             mass, required, optional = pop.extract_properties(initial, props, REQ_ISO_PROPS,
                                                               extra, inside, unevolved)
             headers = [pop.extinction.A_or_E_type if k == "ExtinctionInMap" else k
@@ -98,6 +111,12 @@ class _Field:
                 pop.popid, np.column_stack((initial, age, met)), mass, final, coords,
                 np.column_stack((vr, mul, mub)), np.column_stack((x, y, z)),
                 np.column_stack((u, v, w)), vlsr, extinction, required, optional, mags, headers)
+            if source_bands:
+                frame["_radius_rsun"] = np.where(inside & ~unevolved, radius, np.nan)
+                for band in source_bands:
+                    # Undo only the native distance/extinction shift after the
+                    # processor has applied its configured photometric zero point.
+                    frame["_offset_" + band] = frame[band] - intrinsic[band]
             frame["_gapmoe_pair"] = ids
             frames.append(frame)
         frame = pd.concat(frames, ignore_index=True)
@@ -108,6 +127,8 @@ class _Field:
         for process in processors if isinstance(processors, list) else [processors]:
             if len(frame):
                 frame = process(frame)
+        for band in source_bands:
+            frame["_absolute_" + band] = frame[band] - frame["_offset_" + band]
         return frame.set_index("_gapmoe_pair", verify_integrity=True)
 
 

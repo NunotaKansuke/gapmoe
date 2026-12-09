@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 from typing import Any, Mapping
@@ -70,6 +70,7 @@ class Histogram:
         murel_interpolation="bilinear",
         stars_per_component=256,
         component_map=None,
+        source_bands=None,
     ):
         """Build event-local mass, distance and motion tables in a new directory.
 
@@ -103,6 +104,7 @@ class Histogram:
             stars_per_component=stars_per_component,
             component_map=component_map,
             interpolation=murel_interpolation,
+            source_bands=source_bands,
         )
         return cls.open(directory)
 
@@ -214,7 +216,7 @@ class Model:
         *,
         l: float,
         b: float,
-        source: Isochrone,
+        source: Isochrone | None = None,
         extinction: Mapping[str, float] | None = None,
         backend: Histogram | Flow,
         dm_rc: float | None = None,
@@ -226,7 +228,24 @@ class Model:
         direction_samples: int = 32,
         seed: int = 0,
     ) -> None:
-        if source.table is None and source.row_prior is None:
+        if isinstance(backend, Histogram) and backend.pre_run.cmd_prior_path is not None:
+            if source is None or (source.table is None and source.row_prior is None):
+                from .source_selection import CmdPriorTable
+
+                table = CmdPriorTable.load_npz(backend.pre_run.cmd_prior_path)
+                coords = table.coordinates
+                if source is None:
+                    source = Isochrone(coords.reference_band, (coords.blue_band, coords.red_band))
+                if source.coordinates != coords or source.population is not None:
+                    raise ValueError("prepared CMD coordinates/population disagree with source")
+                source = replace(source, table=table)
+        if source is None and not isinstance(backend, Histogram):
+            raise ValueError("supply source for this backend")
+        if source is not None and source.table is None and source.row_prior is None:
+            if isinstance(backend, Histogram):
+                manifest = json.loads(backend.pre_run.manifest_path.read_text())
+                if "synthpop" in str(manifest.get("generator", "")).lower():
+                    raise ValueError("prepare SynthPop source_bands or supply an explicit stellar table")
             source = source.build(
                 reference_edges=_default_reference_edges(),
                 color_edges=_default_color_edges(),
@@ -275,22 +294,27 @@ class Model:
     def direction_samples(self) -> int:
         return self._model.direction_samples
 
-    def moasarc_prior(self, *, calibrations, context=None):
-        """Joint source-flux and angular-radius prior for BayesModel.galactic_prior.
+    def moasarc_prior(self, *, calibrations, context=None, mode="joint_cmd", theta_star_owned=True):
+        """Select CMD density and radius ownership when attaching to MOASARC.
 
-        Uses the source's CMD coordinates and a density in log theta_star (mas).
-        For a separate radius relation or conditional photometry, construct
-        MoasarcGalaxyProvider explicitly.
+        The existing joint, population-radius call remains the default. Set
+        theta_star_owned=False for a separate empirical radius relation.
         """
         from .moasarc_provider import MoasarcGalaxyProvider
 
-        if not self.source.has_radius_model:
-            raise ValueError("the joint stellar prior requires source radius information")
+        if self.source is None and (mode != "conditional" or calibrations or theta_star_owned):
+            raise ValueError("calibrated source inference requires a prepared or explicit source model")
+        if theta_star_owned and not self.source.has_radius_model:
+            raise ValueError("the stellar prior requires source radius information")
         return MoasarcGalaxyProvider(
-            self, mode="joint_cmd", calibrations=calibrations,
-            reference_band=self.source.reference_band, color_bands=self.source.color_bands,
-            theta_star_owned=True, context=context,
+            self, mode=mode, calibrations=calibrations,
+            reference_band=self.source.reference_band if self.source else None,
+            color_bands=self.source.color_bands if self.source else None,
+            theta_star_owned=theta_star_owned, context=context,
         )
+
+    def log_marginal_cmd_density(self, magnitudes, *, context=None):
+        return self.physical.log_marginal_cmd_density(magnitudes, context=context)
 
     def provider_metadata(self):
         """Describe the coordinates, units and density ownership to sampler adapters."""

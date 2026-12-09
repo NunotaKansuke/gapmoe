@@ -17,7 +17,7 @@ _HUSTON = {f"thin_disk_{i + 1}": f"thin_disk_{i}" for i in range(7)}
 _HUSTON.update(thick_disk="thick_disk", bulge="bulge", nsd="NSD", halo="halo")
 
 
-def _sample_stars(field, edges, n, component_map):
+def _sample_stars(field, edges, n, component_map, source_bands=()):
     """Stratify by shell and native population; each accepted star has a number weight."""
     centers = (edges[:-1] + edges[1:]) / 2
     counts = field.counts_on(edges)
@@ -37,10 +37,14 @@ def _sample_stars(field, edges, n, component_map):
         chunk = max(1, 16384 // n)
         for start in range(0, len(active), chunk):
             shell = np.repeat(active[start : start + chunk], n)
-            frame = field.stars(centers[shell], np.full(len(shell), i))
+            kwargs = {"source_bands": source_bands} if source_bands else {}
+            frame = field.stars(centers[shell], np.full(len(shell), i), **kwargs)
             accepted = shell[frame.index.to_numpy(dtype=int)]
             weight = counts[i, accepted] / n
-            block = frame[["Mass", "mul", "mub"]].copy()
+            columns = ["Mass", "mul", "mub"]
+            if source_bands:
+                columns.extend(["_radius_rsun", *("_absolute_" + b for b in source_bands)])
+            block = frame[columns].copy()
             block["shell"], block["component"], block["number"] = (
                 accepted,
                 component,
@@ -52,7 +56,7 @@ def _sample_stars(field, edges, n, component_map):
     if not blocks or not any(len(b) for b in blocks):
         raise ValueError("SynthPop selection produced no stars")
     stars = pd.concat(blocks, ignore_index=True)
-    if not np.all(np.isfinite(stars)) or np.any(stars["Mass"] <= 0):
+    if not np.all(np.isfinite(stars[["Mass","mul","mub","number"]])) or np.any(stars["Mass"] <= 0):
         raise ValueError("SynthPop returned invalid selected masses or proper motions")
     numbers = np.zeros((len(centers), len(COMPONENT_NAMES)))
     np.add.at(numbers, (stars.shell, stars.component), stars.number)

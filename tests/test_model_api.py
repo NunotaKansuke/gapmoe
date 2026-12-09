@@ -72,3 +72,25 @@ def test_histogram_backend_requires_options_to_match_preparation(tmp_path, monke
         lambda *args, **kwargs: "physical-model",
     )
     assert backend.build(**_histogram_build_kwargs(remnant=1)) == "physical-model"
+
+
+def test_histogram_without_cmd_supports_event_only_inference(tmp_path):
+    import shutil
+    from pathlib import Path
+    import numpy as np
+    _write_histogram_manifest(tmp_path)
+    for name in ("mass.dat", "rho.dat", "murel.dat"):
+        shutil.copyfile(Path(__file__).parent / "fixtures/small_source_default" / name, tmp_path / name)
+
+    class Physical:
+        names = ("ML", "DL", "DS", "mu_N", "mu_E")
+        def to_physical(self, theta, context):
+            return tuple(theta)
+        def log_abs_det_jacobian(self, theta, context):
+            return 0.
+
+    model = gapmoe.Model(Physical(), backend=gapmoe.Histogram.open(tmp_path), l=1., b=-3.9)
+    point = (.3, .26, .6, 5., 2.)
+    assert np.isfinite(model.log_density(point))
+    with pytest.raises(ValueError, match="source photometry requires"):
+        model.log_density(point, magnitudes={"I": 17., "V": 18.})

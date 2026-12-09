@@ -151,7 +151,7 @@ class GalaxyModel:
     """
 
     density: Any
-    isochrone: IsochroneModel
+    isochrone: IsochroneModel | None
     l_deg: float
     b_deg: float
     extinction_at_rc: Mapping[str, float]
@@ -164,7 +164,7 @@ class GalaxyModel:
         cls,
         pre_run: Any,
         *,
-        isochrone: IsochroneModel,
+        isochrone: IsochroneModel | None,
         extinction_at_rc: Mapping[str, float],
         dm_rc: float | None = None,
         dust_scale_height_pc: float = 164.0,
@@ -202,6 +202,11 @@ class GalaxyModel:
         }
 
     def __post_init__(self) -> None:
+        if self.isochrone is None:
+            prior = EventPrior5D(self.density, None, include_event_rate=self.include_event_rate)
+            object.__setattr__(self, "_conditional_prior", prior)
+            object.__setattr__(self, "_selected_prior", prior)
+            return
         if self.isochrone.table is None and self.isochrone.row_prior is None:
             raise ValueError("isochrone must be built before constructing GalaxyModel")
 
@@ -245,13 +250,18 @@ class GalaxyModel:
         object.__setattr__(self, "_conditional_prior", conditional)
         object.__setattr__(self, "_selected_prior", selected)
 
+    def _photometric_source(self):
+        if self.isochrone is None:
+            raise ValueError("source photometry requires source_bands at preparation or an explicit source model")
+        return self.isochrone
+
     def log_density(self, theta: Any, magnitudes: Mapping[str, Any] | None = None, *, context: Context = None):
         """Evaluate the event density for a five-vector and optional source magnitudes."""
 
         ml, dl, ds, mu_n, mu_e = theta[:5]
         if magnitudes is None:
             return self._selected_prior.log_density(ml, dl, ds, mu_n, mu_e, context=context)
-        reference_magnitude, color = self.isochrone.values_from_magnitudes(magnitudes)
+        reference_magnitude, color = self._photometric_source().values_from_magnitudes(magnitudes)
         return self._conditional_prior.log_density(
             ml,
             dl,
@@ -274,7 +284,7 @@ class GalaxyModel:
         """Evaluate the joint event and source-photometry density."""
 
         ml, dl, ds, mu_n, mu_e = theta[:5]
-        reference_magnitude, color = self.isochrone.values_from_magnitudes(magnitudes)
+        reference_magnitude, color = self._photometric_source().values_from_magnitudes(magnitudes)
         return self._conditional_prior.log_joint_density(
             ml,
             dl,
@@ -287,10 +297,14 @@ class GalaxyModel:
             context=context,
         )
 
+    def log_marginal_cmd_density(self, magnitudes, *, context=None):
+        reference, colour = self._photometric_source().values_from_magnitudes(magnitudes)
+        return self._conditional_prior.source_prior.log_marginal_density(reference, colour, context=context)
+
     def log_source_density(self, *, ds: Any, magnitudes: Mapping[str, Any], context: Context = None):
         """Evaluate p(apparent magnitudes | DS, l, b) from the source population."""
 
-        reference_magnitude, color = self.isochrone.values_from_magnitudes(magnitudes)
+        reference_magnitude, color = self._photometric_source().values_from_magnitudes(magnitudes)
         return self._conditional_prior.source_prior.log_conditional_density_at_distance(
             ds, reference_magnitude, color, context=context
         )
@@ -298,9 +312,9 @@ class GalaxyModel:
     def source_radius(self, *, ds: Any, magnitudes: Mapping[str, Any], context: Context = None):
         """Return a source-population radius summary in solar radii."""
 
-        if not self.isochrone.has_radius_model:
+        if not self._photometric_source().has_radius_model:
             raise RuntimeError("isochrone table has no radius moments; rebuild it with the current gapmoe version")
-        reference_magnitude, color = self.isochrone.values_from_magnitudes(magnitudes)
+        reference_magnitude, color = self._photometric_source().values_from_magnitudes(magnitudes)
         return self._conditional_prior.source_prior.source_radius_at_distance(
             ds, reference_magnitude, color, context=context
         )
@@ -315,11 +329,11 @@ class GalaxyModel:
     ):
         """Return ``log p(log thetaS | DS, apparent magnitudes)``."""
 
-        if not self.isochrone.has_radius_model:
+        if not self._photometric_source().has_radius_model:
             raise RuntimeError(
                 "isochrone table has no radius moments; rebuild it with the current gapmoe version"
             )
-        reference_magnitude, color = self.isochrone.values_from_magnitudes(
+        reference_magnitude, color = self._photometric_source().values_from_magnitudes(
             magnitudes
         )
         return self._conditional_prior.source_prior.log_theta_star_density_at_distance(
@@ -338,11 +352,11 @@ class GalaxyModel:
     ):
         """Return a DS-marginalized proposal for ``log(thetaS/mas)``."""
 
-        if not self.isochrone.has_radius_model:
+        if not self._photometric_source().has_radius_model:
             raise RuntimeError(
                 "isochrone table has no radius moments; rebuild it with the current gapmoe version"
             )
-        reference_magnitude, color = self.isochrone.values_from_magnitudes(
+        reference_magnitude, color = self._photometric_source().values_from_magnitudes(
             magnitudes
         )
         return self._conditional_prior.source_prior._theta_star_proposal(

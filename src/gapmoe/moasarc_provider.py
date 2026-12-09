@@ -89,8 +89,6 @@ class MoasarcGalaxyProvider:
             raise ValueError("this GAPMOE parameterization requires theta_star_name for thS")
         if theta_star_owned and not needs_theta:
             raise ValueError("theta_star_owned requires a GAPMOE thS context")
-        if theta_star_owned and mode != "joint_cmd":
-            raise ValueError("theta_star_owned is supported only by joint_cmd providers")
         self.theta_star_name = theta_star_name if needs_theta else None
         self.theta_star_owned = bool(theta_star_owned)
         for key, unit in required_context.items():
@@ -105,7 +103,7 @@ class MoasarcGalaxyProvider:
         self._calibrations = MappingProxyType(raw_calibrations)
         self.reference_band = reference_band
         self.color_bands = tuple(color_bands) if color_bands is not None else None
-        if mode == "joint_cmd":
+        if mode == "joint_cmd" or theta_star_owned or raw_calibrations:
             if self.color_bands is None or len(self.color_bands) != 2:
                 raise ValueError("joint_cmd requires exactly two color_bands")
             if reference_band not in self.color_bands:
@@ -117,8 +115,6 @@ class MoasarcGalaxyProvider:
             flux_names = [raw_calibrations[band].flux_name for band in self._calibration_bands]
             if len(set(flux_names)) != 2:
                 raise ValueError("joint_cmd requires two independent calibrated source fluxes")
-        elif raw_calibrations and (self.color_bands is None or self.reference_band is None):
-            raise ValueError("conditional calibrated magnitudes require reference_band and color_bands")
         else:
             self._calibration_bands = tuple(raw_calibrations)
 
@@ -157,7 +153,7 @@ class MoasarcGalaxyProvider:
         theta = jnp.asarray([values[name] for name in self._param_names])
         context = self._context_values(values)
         magnitudes, valid = self._magnitudes(values)
-        if self.mode == "joint_cmd":
+        if self.mode == "joint_cmd" or self.theta_star_owned:
             result = self.model.log_joint_density(
                 theta,
                 magnitudes=magnitudes,
@@ -166,6 +162,9 @@ class MoasarcGalaxyProvider:
                     values[self.theta_star_name] if self.theta_star_owned else None
                 ),
             )
+            if self.mode == "conditional":
+                marginal = self.model.log_marginal_cmd_density(magnitudes, context=context)
+                return jnp.where(valid & jnp.isfinite(marginal), result - jnp.where(jnp.isfinite(marginal), marginal, 0.0), -jnp.inf)
             # The CMD density is with respect to two named magnitudes.  Its
             # coordinate map to (reference magnitude, colour) has determinant
             # one, and each magnitude-to-flux derivative is added once here.

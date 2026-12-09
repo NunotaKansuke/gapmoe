@@ -186,3 +186,22 @@ def test_real_parameterized_api_threads_theta_star_only_for_owned_joint_cmd():
             theta_star_mas=None,
         )
     ) == pytest.approx(-9.0)
+
+
+def test_flux_measure_and_radius_ownership_are_independent():
+    class Model(_ParameterizedStub):
+        def log_joint_density(self, theta, *, magnitudes, context, theta_star_mas):
+            return 12.0 + (0 if theta_star_mas is None else 2 * theta_star_mas)
+
+        def log_marginal_cmd_density(self, magnitudes, *, context):
+            return 4.0
+
+    options = dict(calibrations=_calibrations(), reference_band="I", color_bands=("V", "I"))
+    values = _values()
+    model = Model()
+    conditional = MoasarcGalaxyProvider(model, mode="conditional", theta_star_owned=True, **options)
+    assert float(conditional.log_density(values)) == pytest.approx(9.)
+    jac = 2 * math.log(2.5 / math.log(10)) - math.log(values["Fs_I"] * values["Fs_V"])
+    for own_radius in (True, False):
+        joint = MoasarcGalaxyProvider(model, mode="joint_cmd", theta_star_owned=own_radius, **options)
+        assert float(joint.log_density(values)) == pytest.approx(12. + float(own_radius) + jac)

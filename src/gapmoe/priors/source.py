@@ -253,7 +253,9 @@ class EventPrior5D:
                 color=color,
                 magnitude_offsets=offsets,
             )
-            value = joint - self.source_prior.log_marginal_density(reference_magnitude, color, context=context)
+            marginal = self.source_prior.log_marginal_density(reference_magnitude, color, context=context)
+            supported = jnp.isfinite(marginal)
+            value = jnp.where(supported, joint - jnp.where(supported, marginal, 0.0), -jnp.inf)
         if self.include_event_rate and not getattr(self.density, "event_rate_included", False):
             value = value + log_event_rate_backend(ml, dl, ds, jnp.hypot(mu_n, mu_e))
         return value

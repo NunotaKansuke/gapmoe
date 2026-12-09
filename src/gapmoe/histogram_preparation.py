@@ -81,9 +81,24 @@ def prepare(
     stars_per_component,
     component_map,
     interpolation,
+    source_bands=None,
 ):
     cfg = _Settings(**settings)
     cfg.validate()
+    coordinates = None
+    if source_bands is not None:
+        from .source_selection import CmdCoordinates
+
+        if (
+            isinstance(source_bands, str)
+            or len(source_bands) != 2
+            or not all(isinstance(b, str) and b for b in source_bands)
+            or source_bands[0] == source_bands[1]
+        ):
+            raise ValueError("source_bands must contain a blue and a distinct red band")
+        blue, red = source_bands
+        coordinates = CmdCoordinates(red, blue, red)
+
     if not (np.isfinite(l) and -90 <= b <= 90) or interpolation not in (
         "nearest",
         "bilinear",
@@ -155,9 +170,21 @@ def prepare(
                 if manifest.get(key):
                     manifest[key] = Path(manifest[key]).name
             manifest.update(generator="genulens", output_dir=str(directory))
+            if coordinates is not None:
+                from .model import _default_reference_edges, _default_color_edges
+                from .source_selection import GenulensSourceModel
+
+                table = GenulensSourceModel(bands=coordinates.bands).build_cmd_prior(
+                    coordinates,
+                    reference_edges=_default_reference_edges(),
+                    color_edges=_default_color_edges(),
+                )
+                table.save_npz(stage / "cmd_prior.npz")
         else:
             if isinstance(galaxy, str):
-                raise TypeError("galaxy must be 'koshimoto' or a configured SynthPopEvents")
+                raise TypeError(
+                    "galaxy must be 'koshimoto' or a configured SynthPopEvents"
+                )
             from .synthpop import SynthPopEvents
 
             from gapmoe_synthpop.histogram import prepare_inputs
@@ -175,7 +202,13 @@ def prepare(
             try:
                 np.random.seed(cfg.seed)
                 mass, manifest = prepare_inputs(
-                    stage, galaxy, cfg, mass_edges, stars_per_component, component_map
+                    stage,
+                    galaxy,
+                    cfg,
+                    mass_edges,
+                    stars_per_component,
+                    component_map,
+                    coordinates,
                 )
             finally:
                 np.random.set_state(state)
@@ -185,6 +218,9 @@ def prepare(
                 stage / "source_evidence.npz"
             )
             manifest["source_evidence_path"] = "source_evidence.npz"
+        if coordinates is not None:
+            manifest["cmd_prior_path"] = "cmd_prior.npz"
+            manifest["source_bands"] = list(source_bands)
         total = mass.sum(axis=0)
         dens = (
             np.divide(mass, total, where=total > 0, out=np.zeros_like(mass))

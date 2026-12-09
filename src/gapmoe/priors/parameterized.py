@@ -371,6 +371,9 @@ class ParameterizedGalaxyModel:
             include_event_rate=False,
         )
 
+    def log_marginal_cmd_density(self, magnitudes, *, context=None):
+        return self.galaxy.log_marginal_cmd_density(magnitudes, context=context)
+
     def log_density(self, theta, *, context=None, magnitudes=None, theta_star_mas=None):
         self._prepare_integration(magnitudes)
         evaluator = self._compiled_evaluator(
