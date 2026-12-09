@@ -3,6 +3,7 @@
 import numpy as np
 
 from gapmoe.density.histogram_tables import COMPONENT_NAMES, SOURCE_GROUP_BY_COMPONENT
+from gapmoe.density.joint_motion import add_motion, motion_counts, write_counts
 from gapmoe.histogram_preparation import _precision
 
 
@@ -41,6 +42,10 @@ def _motion(stream, field, settings, mapping, rng):
             for p in field._source.model.populations
         ]
     )
+    lens_components = np.array(
+        [COMPONENT_NAMES.index(mapping[p.name]) for p in field._lens.model.populations]
+    )
+    stream.write("# gapmoe_schema: joint_motion_v1\n")
     for axis in ("DL", "DS"):
         stream.write(
             f"# Grid: {axis} [0, {cfg.distance_max_pc:g}] step {cfg.murel_distance_step_pc:g} pc ({len(centers)} bins)\n"
@@ -57,6 +62,7 @@ def _motion(stream, field, settings, mapping, rng):
                 continue
             speed = np.zeros((nmu, 5), dtype=np.int64)
             angle = np.zeros((72, 5), dtype=np.int64)
+            joint = motion_counts()
             draws = 0
             proposed = 0
             empty_proposals = 0
@@ -69,7 +75,9 @@ def _motion(stream, field, settings, mapping, rng):
                 size = min(
                     16384, max(64, int(np.ceil(needed * (proposed + 1) / (draws + 1))))
                 )
-                lens, _ = _stars_at(field._lens, dl / 1000.0, lens_mix, size, rng)
+                lens, lens_pop = _stars_at(
+                    field._lens, dl / 1000.0, lens_mix, size, rng
+                )
                 source, pop = _stars_at(
                     field._source, ds / 1000.0, source_mix, size, rng
                 )
@@ -86,6 +94,7 @@ def _motion(stream, field, settings, mapping, rng):
                     np.asarray(field._basis) @ (lens[:count] - source[:count]).T
                 )
                 g = group[pop[:count]]
+                add_motion(joint, lens_components[lens_pop[:count]], g, north, east)
                 accepted_groups += np.bincount(g, minlength=5)
                 speed_bin = (np.hypot(north, east) / cfg.dmu_masyr).astype(int)
                 ok = speed_bin < nmu
@@ -100,6 +109,7 @@ def _motion(stream, field, settings, mapping, rng):
                     ) and _precision(angle.sum(1), draws, cfg.err_target)
                     if converged:
                         break
+            write_counts(stream, ds, dl, joint)
             total_mu, total_phi = speed.sum(1), angle.sum(1)
             block = np.zeros((rows, 21 if cfg.autoerr else 16))
             block[:, :2] = ds, dl

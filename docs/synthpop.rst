@@ -87,9 +87,13 @@ selection and kinematics for the SynthPop version.
 Pass either result as the backend of Model. Histogram.open restores the saved
 motion interpolation (bilinear by default). Both paths use the same log-mass
 edges, distance grid, speed bins, position-angle bins and five source groups.
-The same GAPMOE reader applies the interpolation and tails. Neither preparation
-applies a KDE. Mass is conditional on Galactic component. Speed and angle are
-separate marginals at each foreground distance pair. The joint distance factor
+For each distance pair, GAPMOE multiplies each lens component's present-day
+mass function by its joint speed and position-angle density for the selected
+source group. It then sums over lens components and source groups with their
+distance-dependent number fractions. Source photometry updates the source
+group weights in this sum. This preserves mass–motion dependence through
+population membership and assumes conditional independence within each lens
+component and source group. The joint distance factor
 is proportional to lens number density times source number density times
 source distance squared, restricted to foreground lenses. Model supplies the
 event-rate factor once. Absolute rates across fields require additional
@@ -100,7 +104,7 @@ accepted pairs (default 100000), up to n_simu (10000000). In both the speed
 and angle marginals, at least 90 percent of eligible bins must reach
 1/sqrt(count) <= err_target (0.03). Eligible bins have midpoint CDF between
 0.01 and 0.99 and contain at least 0.0001 of all accepted draws. The criterion
-covers the aggregate marginals. Individual source groups can be sparse.
+covers the aggregate marginals. Sparse component pairs can have larger errors.
 Inspect the precision lines in murel.dat for convergence and speed overflow.
 Set autoerr=False for a fixed accepted count per pair.
 
@@ -114,10 +118,52 @@ other population names. Match lens and source cuts when comparing galaxies,
 and apply photometric evidence only once. The older Histogram.from_synthpop
 and PreRunner interfaces remain available for reproducing earlier preparations.
 
-Accuracy of the factorized motion histogram
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Component-conditioned motion
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-At fixed lens and source distances, the current histogram evaluates the
+Both generators record the same accepted pairs in a 24 by 24 count grid
+per lens component and source group. The radial coordinate is
+u = μ²/(36+μ²) for speed in mas/yr. GAPMOE adds one pseudo-observation
+distributed like the pooled cell to each component pair, then fits a
+normalized cubic B-spline mixture with ten binned EM updates. The radial
+basis reflects at both ends of the unit interval and the angular basis is
+periodic. The speed density includes the radial Jacobian. Integrating the
+angular basis gives the speed marginal used by scalar-motion inference.
+Previously prepared tables without the joint counts retain their original
+factorized evaluator. Run Histogram.prepare to generate joint counts.
+
+A fixed-distance Huston2025 cross-check used independent training and test
+pairs at (l, b) = (−0.1°, −0.1°). The sources retained their native mixture.
+Using training-set population fractions and mass moments isolates the motion
+estimator from errors in the distance and mass tables. The event-rate-weighted
+probability of north-positive, east-negative motion with speed at least
+5 mas/yr was:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Lens/source distance (kpc)
+     - Mass bins (M☉)
+     - Joint spline (%)
+     - Independent direct pairs (%)
+   * - 2 / 6
+     - <0.3, 0.3–<0.7, ≥0.7
+     - 7.55, 7.48, 6.25
+     - 7.82, 7.57, 5.71
+   * - 6 / 10
+     - <0.3, 0.3–<0.7, ≥0.7
+     - 5.59, 5.54, 4.29
+     - 5.56, 5.45, 4.01
+
+Training used native/proposal seeds 89173/12731, and testing used
+7742/43611. Splitting each lens population at its median training age
+changed the unsmoothed component prediction by less than 0.01 percentage
+points in these six bins.
+
+Legacy factorized motion histogram
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+At fixed lens and source distances, the legacy histogram evaluates the
 product of the lens mass, relative speed and direction densities. A check
 on Huston2025 at (l, b) = (−0.1°, −0.1°) compared it with independent
 selected star pairs at two distance-grid centres. The observable below is

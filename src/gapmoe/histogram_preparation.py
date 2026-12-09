@@ -136,8 +136,16 @@ def prepare(
                 autoerr=cfg.autoerr,
                 err_target=cfg.err_target,
                 seed=cfg.seed,
-                murel_options={"ERR_CHECK": cfg.err_check},
+                murel_options={"ERR_CHECK": cfg.err_check, "JOINTMOTION": 1},
             )
+            with Path(result.murel_path).open() as stream:
+                for line in stream:
+                    if line.strip() == "# gapmoe_schema: joint_motion_v1":
+                        break
+                    if not line.startswith("#"):
+                        raise RuntimeError("genulens lacks joint_motion_v1; install the pinned version")
+                else:
+                    raise ValueError("genulens produced an empty motion table")
             raw = np.loadtxt(result.mass_path)
             # Integrate the native piecewise-linear PDMF onto the common grid.
             x = np.unique(np.r_[raw[:, 0], mass_edges])
@@ -243,6 +251,7 @@ def prepare(
             murel_path="murel.dat",
             preparation=asdict(cfg),
             foreground="joint",
+            motion_schema="joint_motion_v1",
             mass_range=list(mass_range),
             mass_bins=mass_bins,
             murel_interpolation=interpolation,

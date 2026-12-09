@@ -7,7 +7,9 @@ from typing import Literal, Sequence
 
 import jax.numpy as jnp
 import numpy as np
-from jax import vmap
+from jax import lax, vmap
+
+from .joint_motion import NA, angular_weights, polar_density
 
 from gapmoe.density.histogram_tables import COMPONENT_NAMES, SOURCE_GROUP_BY_COMPONENT, SOURCE_GROUP_NAMES, HistogramTables
 from gapmoe.priors.event_rate import KAPPA
@@ -451,6 +453,8 @@ class MurelHistogram:
     grid_index: jnp.ndarray
     interpolation: str
     grid: dict[str, float]
+    joint: jnp.ndarray | None = None
+    radial: jnp.ndarray | None = None
 
     @classmethod
     def from_tables(
@@ -516,7 +520,10 @@ class MurelHistogram:
             phi_last,
         ) = vmap(pair_parameters)(phi_x_jax, source_phi_y_jax, phi_len_jax)
 
+        joint = density.murel.joint
         return cls(
+            joint=None if joint is None else jnp.asarray(joint),
+            radial=None if joint is None else jnp.asarray(joint.sum(axis=-1)),
             pairs=jnp.asarray(density.murel.pairs),
             pair_scale=jnp.asarray(density.murel.pair_scale),
             mu_x=jnp.asarray(mu_x),
@@ -592,16 +599,7 @@ class MurelHistogram:
         values = vmap(interp_one)(safe_indices.ravel(), flat_weights).reshape(pair_indices.shape)
         return jnp.where(pair_indices >= 0, values, 0.0)
 
-    def sample_phi(
-        self,
-        dl_kpc: float,
-        ds_kpc: float,
-        uniform: float,
-        source_group_weights: jnp.ndarray | None = None,
-    ) -> jnp.ndarray:
-        """Sample the piecewise-linear conditional direction density."""
-        if source_group_weights is None:
-            source_group_weights = jnp.array([1.0, 0.0, 0.0, 0.0, 0.0])
+    def pair_weights(self, dl_kpc, ds_kpc):
         if self.interpolation == "bilinear":
             ds0, ds1, w_ds, in_ds = _bracket(
                 self.ds_values, ds_kpc * 1000.0
@@ -625,10 +623,30 @@ class MurelHistogram:
             valid = in_ds & in_dl & (jnp.sum(pair_weights) > 0.0)
         else:
             nearest = self._nearest_pair_index(dl_kpc, ds_kpc)
-            indices = jnp.full((4,), nearest)
-            pair_weights = jnp.asarray((1.0, 0.0, 0.0, 0.0))
+            indices = jnp.reshape(nearest, (1,))
+            pair_weights = jnp.ones(1)
             valid = True
 
+        return indices, pair_weights, valid
+
+    def joint_weights(self, dl, ds, mu, lens, groups, *, radial_only=False):
+        indices, weights, valid = self.pair_weights(dl, ds)
+        table = self.radial if radial_only else self.joint
+        values = vmap(lambda i: angular_weights(table[i], mu, lens, groups, jnp))(jnp.maximum(indices, 0))
+        norm = weights.sum()
+        return jnp.where(valid, jnp.tensordot(weights, values, axes=1) / jnp.where(norm > 0, norm, 1), 0)
+
+    def sample_phi(
+        self,
+        dl_kpc: float,
+        ds_kpc: float,
+        uniform: float,
+        source_group_weights: jnp.ndarray | None = None,
+    ) -> jnp.ndarray:
+        """Sample the piecewise-linear conditional direction density."""
+        if source_group_weights is None:
+            source_group_weights = jnp.array([1.0, 0.0, 0.0, 0.0, 0.0])
+        indices, pair_weights, valid = self.pair_weights(dl_kpc, ds_kpc)
         safe_indices = jnp.maximum(indices, 0)
         group_areas = vmap(self._phi_group_areas)(safe_indices)
         mixture = (
@@ -928,10 +946,9 @@ class HistogramDensity:
             jnp.zeros_like(group_values),
         )
         phi = jnp.arctan2(mu_E, mu_N)
-        p_mass = self.mass_density_given_dl(ML, DL)
+        joint = self._mass_motion_density(ML, DL, DS, mu, group_weights, phi)
         p_dl = self.distance.lens_pdf_given_source(DL, DS)
-        p_mu, p_phi = self.murel.densities(DL, DS, mu, phi, group_weights)
-        value = 1000.0 * p_mass * p_dl * source_density * p_mu * p_phi / mu
+        value = 1000.0 * p_dl * source_density * joint / jnp.where(mu > 0, mu, 1)
         valid = (ML > 0.0) & (DL > 0.0) & (mu > 0.0) & (DS > DL) & (self.distance.source_norm > 0.0)
         return jnp.where(valid, value, 0.0)
 
@@ -983,13 +1000,10 @@ class HistogramDensity:
     def density_mu_phi(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float, phi: float) -> jnp.ndarray:
         """Return density with respect to dML dDL dDS dmu dphi. Distances in kpc."""
         valid = (mass > 0.0) & (dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (mu > 0.0)
-        p_mass = self.mass_density_given_dl(mass, dl_kpc)
+        groups = self.distance.source_group_weights(ds_kpc)
+        joint = self._mass_motion_density(mass, dl_kpc, ds_kpc, mu, groups, phi)
         p_dl = self.distance.lens_pdf_given_source(dl_kpc, ds_kpc)
-        p_ds = self.distance.source_pdf(ds_kpc)
-        p_mu, p_phi = self.murel.densities(
-            dl_kpc, ds_kpc, mu, phi, self.distance.source_group_weights(ds_kpc)
-        )
-        return jnp.where(valid, p_mass * p_dl * p_ds * p_mu * p_phi, 0.0)
+        return jnp.where(valid, self.distance.source_pdf(ds_kpc) * p_dl * joint, 0.0)
 
     def log_density_mu_phi(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float, phi: float) -> jnp.ndarray:
         """Return log density with respect to dML dDL dDS dmu dphi. Distances in kpc."""
@@ -999,11 +1013,10 @@ class HistogramDensity:
     def density_mu(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float) -> jnp.ndarray:
         """Return density with respect to dML dDL dDS dmu, marginalized over phi."""
         valid = (mass > 0.0) & (dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (mu > 0.0)
-        p_mass = self.mass_density_given_dl(mass, dl_kpc)
+        groups = self.distance.source_group_weights(ds_kpc)
+        joint = self._mass_motion_density(mass, dl_kpc, ds_kpc, mu, groups)
         p_dl = self.distance.lens_pdf_given_source(dl_kpc, ds_kpc)
-        p_ds = self.distance.source_pdf(ds_kpc)
-        p_mu = self.murel.mu_density(dl_kpc, ds_kpc, mu, self.distance.source_group_weights(ds_kpc))
-        return jnp.where(valid, p_mass * p_dl * p_ds * p_mu, 0.0)
+        return jnp.where(valid, self.distance.source_pdf(ds_kpc) * p_dl * joint, 0.0)
 
     def log_density_mu(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float) -> jnp.ndarray:
         """Return log density with respect to dML dDL dDS dmu, marginalized over phi."""
@@ -1071,8 +1084,43 @@ class HistogramDensity:
         """Build immutable quadrature arrays before entering a JAX trace."""
         self._distance_grid()
 
+    def _mass_motion_density(self, mass, dl, ds, mu, groups, phi=None):
+        if self.murel.joint is not None:
+            weights = self._joint_weights(mass, dl, ds, mu, groups, radial_only=phi is None)
+            return weights if phi is None else polar_density(weights, phi, jnp)
+        if phi is None:
+            motion = self.murel.mu_density(dl, ds, mu, groups)
+        else:
+            speed, direction = self.murel.densities(dl, ds, mu, phi, groups)
+            motion = speed * direction
+        return self.mass_density_given_dl(mass, dl) * motion
+
+    def _joint_weights(self, mass, dl, ds, mu, groups, *, radial_only=False):
+        lens = self.distance.component_fractions(dl)
+        if mass is not None:
+            lens = lens * self.mass.density_given_component(mass)
+        return self.murel.joint_weights(dl, ds, mu, lens, groups, radial_only=radial_only)
+
+    def sample_direction_given_mass(self, mass, dl, ds, mu, uniform):
+        if self.murel.joint is None:
+            return self.sample_direction(dl, ds, mu, uniform)
+        weights = self._joint_weights(mass, dl, ds, mu, self.distance.source_group_weights(ds))
+        index, quantile = _weighted_index_and_local_uniform(weights, uniform)
+        # A cardinal cubic B-spline is the density of four summed uniforms.
+        def bisect(_, bounds):
+            lo, hi = bounds
+            x = (lo + hi) / 2
+            z = jnp.minimum(x, 4 - x)
+            lower = (z**4 - 4 * jnp.maximum(z - 1, 0)**4) / 24
+            cdf = jnp.where(x <= 2, lower, 1 - lower)
+            return jnp.where(cdf < quantile, x, lo), jnp.where(cdf < quantile, hi, x)
+        lo, hi = lax.fori_loop(0, 28, bisect, (0., 4.))
+        return ((index + 0.5 + (lo + hi)/2 - 2) % NA) * (2*jnp.pi/NA) - jnp.pi
+
     def sample_direction(self, dl, ds, mu, uniform):
         """Sample phi conditional on the analytically marginalized mu."""
+        if self.murel.joint is not None:
+            return self.sample_direction_given_mass(None, dl, ds, mu, uniform)
         del mu
         group_weights = self.distance.source_group_weights(ds)
         return self.murel.sample_phi(dl, ds, uniform, group_weights)
@@ -1088,11 +1136,19 @@ class HistogramDensity:
         safe_pi_rel = jnp.where(grid.valid, grid.pi_rel, 1.0)
         mass = theta_e * theta_e / (KAPPA * safe_pi_rel)
         jac = 2.0 * theta_e / (KAPPA * safe_pi_rel)
-        p_mass = self._mass_density_grid(mass, grid.component_fractions)
-        p_mu = self.murel.mu_density_for_pair_indices(
-            grid.pair_indices, mu, grid.source_group_weights
-        )
-        integrand = grid.weights * p_mass * p_mu * jac
+        if self.murel.joint is not None:
+            def evaluate(args):
+                m, dl, ds, groups = args
+                return self._joint_weights(m, dl, ds, mu, groups, radial_only=True)
+            joint = lax.map(evaluate, (mass.ravel(), grid.dl.ravel(), grid.ds.ravel(),
+                                      grid.source_group_weights.reshape((-1, 5))))
+            integrand = 1000.0 * grid.weights * joint.reshape(mass.shape) * jac
+        else:
+            p_mass = self._mass_density_grid(mass, grid.component_fractions)
+            p_mu = self.murel.mu_density_for_pair_indices(
+                grid.pair_indices, mu, grid.source_group_weights
+            )
+            integrand = grid.weights * p_mass * p_mu * jac
         if include_event_rate:
             integrand = integrand * grid.dl * grid.dl * theta_e * mu
         valid = grid.valid & (integrand > 0.0) & (theta_e > 0.0) & (mu > 0.0)

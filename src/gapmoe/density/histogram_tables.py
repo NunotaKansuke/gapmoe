@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Iterable, Sequence
 
 import numpy as np
 
+from .joint_motion import angular_weights, polar_density, read_coefficients
+
 from gapmoe.priors.event_rate import KAPPA, log_event_rate
 from gapmoe.source_selection import CmdPriorTable, ConditionedSourceDensity, OffsetProvider, SourceEvidenceGrid
 
@@ -301,6 +303,7 @@ class MurelHistogram:
     grid: dict[str, float]
     source_group_mu: np.ndarray | None = None
     source_group_phi: np.ndarray | None = None
+    joint: np.ndarray | None = None
 
     @classmethod
     def from_file(cls, path: str | Path) -> "MurelHistogram":
@@ -324,6 +327,7 @@ class MurelHistogram:
             grid=grid,
             source_group_mu=source_group_mu,
             source_group_phi=source_group_phi,
+            joint=read_coefficients(path, pairs),
         )
 
     @property
@@ -653,10 +657,9 @@ class HistogramTables:
         )
         group_weights = group_values / source_density
         phi = atan2(mu_E, mu_N)
-        p_mass = self.mass_density_given_dl(ML, DL)
+        joint = self._mass_motion_density(ML, DL, DS, mu, group_weights, phi)
         p_dl = self.distance.lens_pdf_given_source(DL, DS)
-        p_mu, p_phi = self.murel.densities(DL, DS, mu, phi, group_weights)
-        return 1000.0 * p_mass * p_dl * source_density * p_mu * p_phi / mu
+        return 1000.0 * p_dl * source_density * joint / mu
 
     def log_cmd_joint_density(self, *args, **kwargs) -> float:
         density = self.cmd_joint_density(*args, **kwargs)
@@ -745,6 +748,8 @@ class HistogramTables:
     ) -> np.ndarray:
         """Vectorized density with respect to dML dDL dDS dmu_N dmu_E."""
         ML, DL, DS, mu_N, mu_E = np.broadcast_arrays(ML, DL, DS, mu_N, mu_E)
+        if self.murel.joint is not None:
+            return np.vectorize(self.density, otypes=[float])(ML, DL, DS, mu_N, mu_E)
         mu = np.hypot(mu_N, mu_E)
         phi = np.arctan2(mu_E, mu_N)
         component_fractions = self.distance.component_fractions_array(DL)
@@ -771,15 +776,27 @@ class HistogramTables:
             log_density = np.log(density)
         return np.where((density > 0.0) & np.isfinite(density), log_density, -np.inf)
 
+    def _mass_motion_density(self, mass, dl, ds, mu, groups, phi=None):
+        if not (0 < dl < ds and mu > 0 and mass > 0):
+            return 0.0
+        if self.murel.joint is None:
+            if phi is None:
+                motion = self.murel.mu_density(dl, ds, mu, groups)
+            else:
+                speed, direction = self.murel.densities(dl, ds, mu, phi, groups)
+                motion = speed * direction
+            return self.mass_density_given_dl(mass, dl) * motion
+        index = self.murel.nearest_pair_indices(np.asarray(dl), np.asarray(ds)).item()
+        lens = self.mass.density_given_component(mass) * self.distance.component_fractions(dl)
+        weights = angular_weights(self.murel.joint[index], mu, lens, groups, np)
+        return weights.sum() if phi is None else polar_density(weights, phi, np)
+
     def density_mu_phi(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float, phi: float) -> float:
         """Return density with respect to dML dDL dDS dmu dphi. Distances in kpc."""
-        p_mass = self.mass_density_given_dl(mass, dl_kpc)
+        groups = self.distance.source_group_weights(ds_kpc)
+        joint = self._mass_motion_density(mass, dl_kpc, ds_kpc, mu, groups, phi)
         p_dl = self.distance.lens_pdf_given_source(dl_kpc, ds_kpc)
-        p_ds = self.distance.source_pdf(ds_kpc)
-        p_mu, p_phi = self.murel.densities(
-            dl_kpc, ds_kpc, mu, phi, self.distance.source_group_weights(ds_kpc)
-        )
-        return p_mass * p_dl * p_ds * p_mu * p_phi
+        return self.distance.source_pdf(ds_kpc) * p_dl * joint
 
     def log_density_mu_phi(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float, phi: float) -> float:
         """Return log density with respect to dML dDL dDS dmu dphi. Distances in kpc."""
@@ -790,11 +807,10 @@ class HistogramTables:
 
     def density_mu(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float) -> float:
         """Return density with respect to dML dDL dDS dmu, marginalized over phi."""
-        p_mass = self.mass_density_given_dl(mass, dl_kpc)
+        groups = self.distance.source_group_weights(ds_kpc)
+        joint = self._mass_motion_density(mass, dl_kpc, ds_kpc, mu, groups)
         p_dl = self.distance.lens_pdf_given_source(dl_kpc, ds_kpc)
-        p_ds = self.distance.source_pdf(ds_kpc)
-        p_mu = self.murel.mu_density(dl_kpc, ds_kpc, mu, self.distance.source_group_weights(ds_kpc))
-        return p_mass * p_dl * p_ds * p_mu
+        return self.distance.source_pdf(ds_kpc) * p_dl * joint
 
     def log_density_mu(self, mass: float, dl_kpc: float, ds_kpc: float, mu: float) -> float:
         """Return log density with respect to dML dDL dDS dmu, marginalized over phi."""
@@ -818,9 +834,16 @@ class HistogramTables:
         safe_pi_rel = np.where(grid.valid, grid.pi_rel, 1.0)
         mass = theta_e * theta_e / (KAPPA * safe_pi_rel)
         jac = 2.0 * theta_e / (KAPPA * safe_pi_rel)
-        p_mass = self._mass_density_grid(mass, grid.component_fractions)
-        p_mu = self.murel.mu_density_for_pair_indices(grid.pair_indices, mu, grid.source_group_weights)
-        integrand = grid.weights * p_mass * p_mu * jac
+        if self.murel.joint is not None:
+            joint = np.vectorize(
+                lambda m, dl, ds: self._mass_motion_density(m, dl, ds, mu, self.distance.source_group_weights(ds)),
+                otypes=[float],
+            )(mass, grid.dl, grid.ds)
+            integrand = 1000.0 * grid.weights * joint * jac
+        else:
+            p_mass = self._mass_density_grid(mass, grid.component_fractions)
+            p_mu = self.murel.mu_density_for_pair_indices(grid.pair_indices, mu, grid.source_group_weights)
+            integrand = grid.weights * p_mass * p_mu * jac
         if include_event_rate:
             integrand *= grid.dl * grid.dl * theta_e * mu
         return float(np.sum(np.where(grid.valid, integrand, 0.0)))

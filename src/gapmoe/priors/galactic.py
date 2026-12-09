@@ -441,7 +441,9 @@ class _ParameterizedNumpyEngine:
     def _distance_conditional_grid(self, theta_e: float, mu: float) -> dict[str, np.ndarray]:
         theta_e = float(theta_e)
         mu = float(mu)
-        if hasattr(self.density, "_distance_grid"):
+        if hasattr(self.density, "_distance_grid") and getattr(
+            self.density.murel, "joint", None
+        ) is None:
             grid = self.density._distance_grid()
             safe_pi_rel = np.where(grid.valid, grid.pi_rel, 1.0)
             mass = theta_e * theta_e / (KAPPA * safe_pi_rel)

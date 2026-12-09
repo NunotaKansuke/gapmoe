@@ -589,7 +589,9 @@ class ParameterizedGalaxyModel:
                         "the analytic thetaE-mu density must expose "
                         "sample_direction() for vector proper motion"
                     )
-                phi = direction_sampler(dl, ds, mu, uniforms[1])
+                conditional = getattr(density, "sample_direction_given_mass", None)
+                phi = (conditional(ml, dl, ds, mu, uniforms[1]) if conditional is not None
+                       else direction_sampler(dl, ds, mu, uniforms[1]))
                 chosen_mu_n = mu * jnp.cos(phi)
                 chosen_mu_e = mu * jnp.sin(phi)
                 physical = (ml, dl, ds, chosen_mu_n, chosen_mu_e)
@@ -609,7 +611,9 @@ class ParameterizedGalaxyModel:
                         "the analytic proper-motion density must expose "
                         "sample_direction() for physical auxiliaries"
                     )
-                phi = direction_sampler(dl, ds, mu, uniforms[0])
+                conditional = getattr(density, "sample_direction_given_mass", None)
+                phi = (conditional(ml, dl, ds, mu, uniforms[0]) if conditional is not None
+                       else direction_sampler(dl, ds, mu, uniforms[0]))
                 mu_n = jnp.asarray((mu * jnp.cos(phi),))
                 mu_e = jnp.asarray((mu * jnp.sin(phi),))
                 terms = jnp.asarray((0.0,))
