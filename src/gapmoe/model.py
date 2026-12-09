@@ -48,6 +48,19 @@ class Histogram:
     murel_interpolation: str = "nearest"
 
     @classmethod
+    def from_synthpop(cls, field, directory, *, rng, stars_per_component=256,
+                      pairs_per_group=2048, motion_stride=5, component_map=None,
+                      murel_interpolation="nearest") -> Histogram:
+        """Prepare mass/rho/murel tables from a configured SynthPopEvents field."""
+        from .synthpop_tables import prepare
+        if murel_interpolation not in {"nearest", "bilinear"}:
+            raise ValueError("murel interpolation must be nearest or bilinear")
+        prepare(field, directory, stars_per_component=stars_per_component,
+                pairs_per_group=pairs_per_group, motion_stride=motion_stride,
+                rng=rng, component_map=component_map)
+        return cls.open(directory, murel_interpolation=murel_interpolation)
+
+    @classmethod
     def open(cls, directory: str | Path, *, murel_interpolation: str = "nearest") -> "Histogram":
         directory = Path(directory).expanduser().resolve()
         manifest = json.loads((directory / "manifest.json").read_text())

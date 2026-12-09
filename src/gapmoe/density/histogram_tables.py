@@ -96,8 +96,17 @@ class DistanceDensityTable:
         # no-cut fallback carries the legacy gammaDs distance weighting.
         base_source_density_by_component = lens_density_by_component * 1.0e-6 * distance_pc[:, None] ** 2
         # ``rhoD_S`` is a legacy, selection-specific output which can carry a
-        # gammaDs weighting.  The canonical source base is always nMS * D_S^2;
-        # hard cuts and CMD density factors are applied explicitly afterward.
+        # gammaDs weighting. Read it as a source base only when the producer
+        # explicitly identifies it as source number density times D_S^2.
+        with Path(path).open() as stream:
+            explicit_source = stream.readline().strip() == "# GAPMOE source_base=rhoD_S"
+        if explicit_source:
+            if data.shape[1] != 37:
+                raise ValueError("explicit source base requires eleven rhoD_S columns and total")
+            base_source_density_by_component = data[:, 25:36].copy()
+            if (not np.all(np.isfinite(base_source_density_by_component))
+                    or np.any(base_source_density_by_component < 0)):
+                raise ValueError("explicit source densities must be finite and nonnegative")
         source_density_by_component = base_source_density_by_component
         source_density = source_density_by_component.sum(axis=1)
         lens_density_total = lens_density_by_component.sum(axis=1)
