@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gapmoe-synthpop"
+version = "0.1.1.dev0"
+description = "SynthPop stellar population and microlensing event generator for GAPMOE"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{name = "gapmoe contributors"}]
+dependencies = [
+  "gapmoe==0.1.1.dev0",
+  "synthpop @ git+https://github.com/synthpop-galaxy/synthpop.git@bc170e053231e19965f6085e397d029e683b1ed5",
+  "numpy",
+  "astropy",
+  "pandas",
+]
+
+[project.scripts]
+gapmoe-synthpop = "gapmoe_synthpop.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

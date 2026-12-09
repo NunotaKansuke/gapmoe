@@ -8,11 +8,13 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.table import Table
 
-from gapmoe import SynthPopEvents
-from gapmoe.synthpop import _Field
 
 
 def test_shell_and_population_probabilities(monkeypatch):
+    pytest.importorskip("gapmoe_synthpop")
+    from gapmoe import SynthPopEvents
+    from gapmoe.synthpop import _Field
+
     lens = [(np.array([0, 2]), np.array([8.])), (np.arange(3), np.array([3., 0.]))]
     source = [(np.arange(3), np.array([2., 5.]))]
     monkeypatch.setattr(_Field, "__init__", lambda self, model, *loc: setattr(self, "profiles", model))
@@ -32,6 +34,9 @@ def test_shell_and_population_probabilities(monkeypatch):
 
 
 def test_native_bulge_against_independent_catalogs(tmp_path, monkeypatch):
+    pytest.importorskip("gapmoe_synthpop")
+    from gapmoe import SynthPopEvents
+
     synthpop = pytest.importorskip("synthpop")
     from synthpop.constants import DEFAULT_MODEL_DIR
     from synthpop.population import Population

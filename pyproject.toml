@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gapmoe"
-version = "0.1.0"
+version = "0.1.1.dev0"
 description = "Galactic prior tools for microlensing event modeling"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,6 +31,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+synthpop = ["gapmoe-synthpop==0.1.1.dev0"]
 flow = [
   "equinox",
   "flowjax",

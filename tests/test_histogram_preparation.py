@@ -3,13 +3,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gapmoe import Histogram, SynthPopEvents
+from gapmoe import Histogram
 from gapmoe.density.histogram_backend import DistanceDensityTable as JaxDistance
 from gapmoe.density.histogram_tables import HistogramTables
 from gapmoe.histogram_preparation import _precision
 
 
 def test_common_preparation_and_adaptive_counts(tmp_path):
+    pytest.importorskip("gapmoe_synthpop")
+    from gapmoe import SynthPopEvents
+
     pd = pytest.importorskip("pandas")
     pytest.importorskip("genulens.pre_gapmoe")
     edges = np.arange(4.0)

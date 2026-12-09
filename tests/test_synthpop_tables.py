@@ -9,6 +9,7 @@ from gapmoe.density.histogram_tables import HistogramTables
 
 
 def test_synthpop_standard_tables_and_separate_source(tmp_path):
+    pytest.importorskip("gapmoe_synthpop")
     pd = pytest.importorskip("pandas")
 
     class Field:

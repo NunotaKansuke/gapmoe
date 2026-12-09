@@ -1,6 +1,29 @@
 SynthPop event sampling and field Flow
 ======================================
 
+Installation
+------------
+
+From a checkout of this development branch, install both distributions together::
+
+   python -m pip install '.[synthpop]' ./integrations/synthpop
+   python -m synthpop.migrate_interactive_part
+
+The gapmoe-synthpop generator is licensed under GPLv3 and depends on the
+astronomical SynthPop repository at a pinned revision. The upstream migration
+command sets up its interactive files on first installation. Follow the
+chosen evolution model's instructions for installing its data. For scientific
+work, cite Klüter & Huston et al. (2025) and the selected model components.
+
+To keep generation in a separate environment, run the installed command::
+
+   gapmoe-synthpop runs/huston --lens lens.synthpop_conf --l 1 --b -3 --solid-angle-deg2 0.01
+
+Use --source for a separate source configuration and --options for a JSON
+file of Histogram.prepare sampling settings. Transfer the resulting directory
+and use Histogram.open in a base GAPMOE installation. The Python interface
+below uses the installed generator in the same process.
+
 Draw events from stellar populations
 ------------------------------------
 

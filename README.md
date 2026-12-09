@@ -38,6 +38,13 @@ For development, examples, and documentation:
 pip install -e ".[dev,docs]"
 ```
 
+For SynthPop event generation, install the optional GPLv3 generator from
+this checkout. The base GAPMOE installation can read its histogram files.
+
+```bash
+python -m pip install '.[synthpop]' ./integrations/synthpop
+```
+
 ## Quick start
 
 Prepare a histogram for the event sightline. Use `galaxy="koshimoto"` for
