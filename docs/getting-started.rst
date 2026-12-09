@@ -2,7 +2,7 @@ Prepare a histogram
 ===================
 
 Install GAPMOE from the checkout with ``python -m pip install .``. Building the
-pinned genulens dependency requires Git, a C++ compiler, CMake and GSL.
+native genulens model and GAPMOE adapter requires Git, a C++ compiler, CMake and GSL.
 For a pretrained model on a supported bulge sightline, see :doc:`flow`.
 
 Choose a sightline
@@ -51,6 +51,7 @@ Existing PreRunner workflows
 ----------------------------
 
 ``PreRunner.run`` also accepts equatorial coordinates (``ra_deg``, ``dec_deg``)
-and can run tools from a genulens CLI checkout. Keep this route when
+and can read executables from a legacy genulens checkout with its original
+helper directory. New installations get their native tools from GAPMOE. Keep this route when
 reproducing tables made with it. Preparing a new component-conditioned joint
 motion histogram uses ``Histogram.prepare``.

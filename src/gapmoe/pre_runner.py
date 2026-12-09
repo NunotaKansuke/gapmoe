@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-import importlib
 import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Literal, Mapping, Optional, Sequence, Tuple, Union
+from tempfile import TemporaryDirectory
+from typing import Dict, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 from astropy.coordinates import Angle, SkyCoord
 import astropy.units as u
@@ -39,7 +39,7 @@ class PreRunResult:
 
 @dataclass(frozen=True)
 class GenulensEnvironment:
-    """Resolved genulens pre_gapmoe environment status."""
+    """Locations and availability of the native histogram tools."""
 
     genulens_root: Path
     pre_gapmoe_dir: Path
@@ -53,7 +53,7 @@ class GenulensEnvironment:
 
 
 class PreRunner:
-    """Run genulens pre_gapmoe tools and write per-event gapmoe inputs."""
+    """Write event-local GAPMOE tables with the installed Koshimoto adapter."""
 
     required_tools = ("calc_rho_profile", "calc_mass_dist", "calc_murel_dist")
 
@@ -74,20 +74,17 @@ class PreRunner:
         self.auto_build = auto_build
 
     def check_environment(self) -> GenulensEnvironment:
-        """Return the resolved genulens pre_gapmoe executable status."""
+        """Return the tool locations for the installed adapter or legacy checkout."""
 
         if self.backend == "python":
-            pre_gapmoe = self._require_python_api()
-            module_path = Path(getattr(importlib.import_module("genulens"), "__file__", ".")).resolve()
-            available = [
-                name for name in self.required_tools if hasattr(pre_gapmoe, self._python_api_name(name))
-            ]
-            missing = [name for name in self.required_tools if name not in available]
+            from gapmoe_genulens import binary_dir, input_dir
+
+            available = tuple(tool for tool in self.required_tools if (binary_dir() / tool).is_file())
             return GenulensEnvironment(
-                genulens_root=module_path,
-                pre_gapmoe_dir=module_path.parent,
-                available_tools=tuple(available),
-                missing_tools=tuple(missing),
+                genulens_root=input_dir().parent,
+                pre_gapmoe_dir=binary_dir(),
+                available_tools=available,
+                missing_tools=tuple(tool for tool in self.required_tools if tool not in available),
                 backend="python",
             )
 
@@ -107,6 +104,23 @@ class PreRunner:
             missing_tools=tuple(missing),
             backend="cli",
         )
+
+    def write_flow_samples(
+        self, path: str | Path, *, l: float, b: float, source_group: int,
+        n_simu: int, seed: int, model_options: OptionMap | None = None,
+    ) -> Path:
+        """Write native weighted event rows for nuclear-disk (3) or halo (4) sources."""
+        if source_group not in (3, 4) or n_simu < 1:
+            raise ValueError("use source_group 3 or 4 and a positive n_simu")
+        options = dict(model_options or {})
+        options.update(l=l, b=b, SOURCEGROUP=source_group, Nsimu=n_simu, seed=seed)
+        destination = self.output_dir / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=destination.parent) as staging:
+            output = Path(staging) / "events.dat"
+            self._run_tool("generate_flow_samples", options, output)
+            output.replace(destination)
+        return destination
 
     def run(
         self,
@@ -304,14 +318,14 @@ class PreRunner:
             return backend
         if genulens_root is not None:
             return "cli"
-        return "python" if cls._python_api_available() else "cli"
+        return "python"
 
     def _prepare(self) -> None:
         if self.backend == "python":
             missing = list(self.check_environment().missing_tools)
             if missing:
                 names = ", ".join(missing)
-                raise RuntimeError(f"Missing genulens.pre_gapmoe API function(s): {names}.")
+                raise RuntimeError(f"Missing gapmoe-genulens executable(s): {names}.")
             return
 
         assert self.pre_gapmoe_dir is not None
@@ -457,11 +471,15 @@ class PreRunner:
     ) -> Sequence[str]:
         cmd = self._command(tool, options)
         if self.backend == "python":
-            pre_gapmoe = self._require_python_api()
-            function = getattr(pre_gapmoe, self._python_api_name(tool))
-            kwargs = {key: value for key, value in options.items() if value is not None}
-            table = function(**kwargs)
-            output_path.write_text(table.stdout)
+            from gapmoe_genulens import binary_dir, input_dir
+
+            cmd[0] = str(binary_dir() / tool)
+            data = input_dir()
+            with output_path.open("w") as stdout:
+                subprocess.run(
+                    cmd, cwd=data, env={**os.environ, "GENULENS_INPUT_DIR": str(data)},
+                    stdout=stdout, check=True,
+                )
         else:
             self._run_to_file(cmd, output_path)
         return cmd
@@ -525,30 +543,3 @@ class PreRunner:
                 os.environ.pop("GENULENS_INPUT_DIR", None)
             else:
                 os.environ["GENULENS_INPUT_DIR"] = previous
-
-    @staticmethod
-    def _python_api_name(tool: str) -> str:
-        names = {
-            "calc_mass_dist": "mass_distribution",
-            "calc_rho_profile": "rho_profile",
-            "calc_murel_dist": "murel_distribution",
-        }
-        return names[tool]
-
-    @classmethod
-    def _python_api_available(cls) -> bool:
-        try:
-            pre_gapmoe = importlib.import_module("genulens").pre_gapmoe
-        except Exception:
-            return False
-        return all(hasattr(pre_gapmoe, cls._python_api_name(tool)) for tool in cls.required_tools)
-
-    @staticmethod
-    def _require_python_api() -> Any:
-        try:
-            return importlib.import_module("genulens").pre_gapmoe
-        except Exception as exc:
-            raise RuntimeError(
-                "genulens.pre_gapmoe is not available. Install a genulens wheel with the pre_gapmoe Python API "
-                "or use backend='cli' with a local genulens checkout."
-            ) from exc

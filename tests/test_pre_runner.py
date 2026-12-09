@@ -26,28 +26,27 @@ def test_pre_runner_environment_reports_missing_tools(tmp_path: Path) -> None:
     assert not env.ok
 
 
-def test_pre_runner_can_use_genulens_python_api(monkeypatch, tmp_path: Path) -> None:
+def test_pre_runner_uses_installed_gapmoe_tools(monkeypatch, tmp_path: Path) -> None:
     calls = []
 
     class Table:
         stdout = "# Columns:\n# x  y\n1  2\n"
 
-    def make_function(name):
-        def run(**kwargs):
-            calls.append((name, kwargs))
-            return Table()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in PreRunner.required_tools:
+        (tools / name).touch()
+    monkeypatch.setitem(sys.modules, "gapmoe_genulens", SimpleNamespace(
+        binary_dir=lambda: tools, input_dir=lambda: tmp_path,
+    ))
 
-        return run
+    def run(cmd, *, cwd, env, stdout, check):
+        assert env["GENULENS_INPUT_DIR"] == str(tmp_path)
+        assert cwd == tmp_path and check and Path(cmd[0]).parent == tools
+        calls.append((Path(cmd[0]).name, cmd))
+        stdout.write(Table.stdout)
 
-    fake_genulens = SimpleNamespace(
-        __file__=str(tmp_path / "genulens.so"),
-        pre_gapmoe=SimpleNamespace(
-            mass_distribution=make_function("mass"),
-            rho_profile=make_function("rho"),
-            murel_distribution=make_function("murel"),
-        ),
-    )
-    monkeypatch.setitem(sys.modules, "genulens", fake_genulens)
+    monkeypatch.setattr("gapmoe.pre_runner.subprocess.run", run)
 
     runner = PreRunner(output_dir=tmp_path / "out", backend="auto")
     assert runner.backend == "python"
@@ -76,11 +75,23 @@ def test_pre_runner_can_use_genulens_python_api(monkeypatch, tmp_path: Path) -> 
     assert result.mass_path.read_text() == Table.stdout
     assert result.rho_path.read_text() == Table.stdout
     assert result.murel_path.read_text() == Table.stdout
-    assert [name for name, _ in calls] == ["mass", "rho", "murel"]
-    assert calls[1][1]["SOURCE"] == 0
-    assert calls[2][1]["GRID"] == 1
-    assert calls[2][1]["SOURCEGROUPS"] == 1
+    assert [name for name, _ in calls] == ["calc_mass_dist", "calc_rho_profile", "calc_murel_dist"]
+    for cmd, key, expected in [(calls[1][1], "SOURCE", "0"), (calls[2][1], "GRID", "1"),
+                               (calls[2][1], "SOURCEGROUPS", "1")]:
+        assert cmd[cmd.index(key) + 1] == expected
     assert result.source_evidence_path is not None
     assert SourceEvidenceGrid.load_npz(result.source_evidence_path).evidence_by_component.shape == (1, 11)
     assert result.cmd_prior_path is not None
     assert CmdPriorTable.load_npz(result.cmd_prior_path).coordinates == cmd_prior.coordinates
+
+
+
+def test_installed_halo_flow_samples(tmp_path):
+    runner = PreRunner(output_dir=tmp_path)
+    path = runner.write_flow_samples(
+        "halo.dat", l=1, b=-3.9, source_group=4, n_simu=5, seed=1234,
+        model_options={"REMNANT": 0, "BINARY": 0},
+    )
+    rows = np.loadtxt(path)
+    assert rows.shape == (5, 17)
+    assert np.all(rows[:, 14] == 10)

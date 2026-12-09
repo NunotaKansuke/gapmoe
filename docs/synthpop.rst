@@ -1,10 +1,15 @@
-SynthPop event sampling and field Flow
-======================================
+Use SynthPop with GAPMOE
+========================
+
+Draw weighted microlensing events from a SynthPop population, prepare a
+reusable histogram for inference, or train a flow for one selected field.
+SynthPop supplies stellar populations and their kinematics. GAPMOE pairs a
+foreground lens with a background source and computes the event-rate weight.
 
 Installation
 ------------
 
-From a checkout of this development branch, install both distributions together::
+From the GAPMOE checkout, install both distributions together::
 
    python -m pip install '.[synthpop]' ./integrations/synthpop
    python -m synthpop.migrate_interactive_part
@@ -27,18 +32,36 @@ below uses the installed generator in the same process.
 Draw events from stellar populations
 ------------------------------------
 
-Supply dedicated SynthPop models for the same narrow sightline. Pass the
-same model twice for identical lens and source configurations.
+This example uses the Huston2025 configuration with the MIST WFIRST
+isochrones. It keeps stars of all apparent magnitudes, removes dark compact
+objects and uses zero extinction for illustration. The 3 kpc distance limit
+keeps the example small; choose the distance range and selection for your
+science field.
 
 .. code-block:: python
 
+   from synthpop import SynthPop
    from gapmoe import SynthPopEvents
 
-   field = SynthPopEvents(
-       lens_model, source_model, l_deg=l_deg, b_deg=b_deg, solid_angle_deg2=0.01,
+   population = SynthPop(
+       "huston2025_defaults.synthpop_conf", random_seed=971, max_distance=3.0,
+       output_location="runs/huston-native",
+       chosen_bands=["Z087", "W146"], maglim=["W146", 99, "keep"],
+       opt_iso_props=["phase", "log_L", "log_Teff"],
+       extinction_map_kwargs={"name": "NoExtinction"},
+       post_processing_kwargs=[
+           {"name": "ProcessDarkCompactObjects", "remove": True},
+           {"name": "ConvertMistMags", "conversions": {"AB": ["Z087", "W146"]}},
+       ],
    )
-   events = field.sample(100_000, rng=42)
-   weights = events["weight"]
+   field = SynthPopEvents(
+       population, population, l_deg=-0.1, b_deg=-0.1, solid_angle_deg2=0.00001,
+   )
+   events = field.sample(256, rng=42)
+   print(events["ML", "DL", "DS", "mu_N", "mu_E", "weight"][:3])
+
+Pass two dedicated models to use different populations or selections for the
+lens and source. The example shares one model between them.
 
 Setup tabulates native expected counts per population and distance shell,
 including configured low-mass generation limits. The source shell probability
@@ -80,11 +103,15 @@ selection and kinematics for the SynthPop version.
 
    from gapmoe import Histogram
 
-   options = dict(l=field.l_deg, b=field.b_deg, seed=42)
+   options = dict(
+       l=field.l_deg, b=field.b_deg, seed=42, distance_max_pc=3000,
+       rho_step_pc=100, murel_distance_step_pc=1000,
+       n_simu=256, autoerr=False, stars_per_component=64,
+   )
    koshimoto = Histogram.prepare("runs/koshimoto", galaxy="koshimoto", **options)
    huston = Histogram.prepare("runs/huston", galaxy=field, **options)
 
-Pass either result as the backend of Model. Histogram.open restores the saved
+These small grids demonstrate the interface. Pass either result as the backend of Model. Histogram.open restores the saved
 motion interpolation (bilinear by default). Both paths use the same log-mass
 edges, distance grid, speed bins, position-angle bins and five source groups.
 For each distance pair, GAPMOE multiplies each lens component's present-day
@@ -226,7 +253,7 @@ this table. The genulens Roman2024 Vega calibration is specific to its grid.
 
    histogram = Histogram.prepare(
        "runs/huston-wfirst", galaxy=field, l=field.l_deg, b=field.b_deg,
-       source_bands=("Z087", "W146"),
+       source_bands=("Z087", "W146"), distance_max_pc=3000,
    )
    galaxy = Model(
        ParamType(parallax=True, distance="sample"), l=field.l_deg, b=field.b_deg,

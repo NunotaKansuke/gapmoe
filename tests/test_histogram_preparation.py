@@ -14,7 +14,7 @@ def test_common_preparation_and_adaptive_counts(tmp_path):
     from gapmoe import SynthPopEvents
 
     pd = pytest.importorskip("pandas")
-    pytest.importorskip("genulens.pre_gapmoe")
+    pytest.importorskip("gapmoe_genulens")
     edges = np.arange(4.0)
     counts = np.diff(edges**3)
     pop = SimpleNamespace(name="bulge", solid_angle_sr=1.0)

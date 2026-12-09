@@ -2,19 +2,21 @@ gapmoe
 ======
 
 Build Galactic microlensing priors from event-local genulens or SynthPop histograms
-or the bundled rate-weighted Flow. Both backends accept sampled-distance
-fits through :class:`gapmoe.Model`. Install the flow extra to use :class:`gapmoe.Flow`.
+or the bundled rate-weighted Flow. Start with :doc:`getting-started` for the
+default Koshimoto model. The :doc:`synthpop` guide shows how to draw weighted
+events from Huston2025 and use the same histogram API in a fit. For the
+pretrained genulens model, follow :doc:`flow`.
 
 .. toctree::
    :maxdepth: 2
    :caption: User guide
 
    getting-started
+   synthpop
    flow
    workflow
    parameterizations
    source-selection
-   synthpop
 
 .. toctree::
    :maxdepth: 2

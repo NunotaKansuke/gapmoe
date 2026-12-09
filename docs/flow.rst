@@ -60,3 +60,19 @@ Smoothing in gradient-based fits
 ``source_smoothing_pc`` sets the Gaussian smoothing width of the source
 profile in pc. Both default to zero. Changing either changes the density
 being fitted.
+
+Training samples for rare source groups
+---------------------------------------
+
+For genulens training runs that need nuclear stellar disk or halo sources,
+use ``PreRunner.write_flow_samples``. This streams native weighted event
+rows to disk with the genulens column headings and distances in pc.
+
+.. code-block:: python
+
+   from gapmoe.pre_runner import PreRunner
+
+   path = PreRunner(output_dir="runs").write_flow_samples(
+       "halo.dat", l=1.0, b=-3.9, source_group=4, n_simu=1000, seed=42,
+       model_options={"REMNANT": 0, "BINARY": 0},
+   )
