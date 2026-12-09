@@ -114,6 +114,93 @@ other population names. Match lens and source cuts when comparing galaxies,
 and apply photometric evidence only once. The older Histogram.from_synthpop
 and PreRunner interfaces remain available for reproducing earlier preparations.
 
+Accuracy of the factorized motion histogram
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+At fixed lens and source distances, the current histogram evaluates the
+product of the lens mass, relative speed and direction densities. A check
+on Huston2025 at (l, b) = (−0.1°, −0.1°) compared it with independent
+selected star pairs at two distance-grid centres. The observable below is
+the event-rate-weighted probability of north-positive, east-negative motion
+with speed at least 5 mas/yr. At fixed distances the event weight is
+proportional to the square root of current lens mass times relative speed.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Lens/source distance (kpc)
+     - Direct, mass < 0.3 M☉
+     - Direct, 0.3 to < 0.7
+     - Direct, ≥ 0.7
+     - Histogram, all three bins
+   * - 2 / 6
+     - 7.82%
+     - 7.57%
+     - 5.71%
+     - 10.42%
+   * - 6 / 10
+     - 5.56%
+     - 5.45%
+     - 4.01%
+     - 9.80%
+
+Separating mass from the velocity vector in the direct population gives
+7.65% and 5.42%, respectively. Also treating speed and direction as
+independent gives 10.29% and 8.97%. For this observable the speed–direction
+factorization accounts for much of the discrepancy. Increasing the histogram
+sample count alone cannot restore this correlation. For inference sensitive
+to the signed motion vector, use direct pairs to validate the region of
+interest.
+
+The direct comparison used 65,536 proposals per distance pair, native seed
+7742 and population-proposal seed 43611. Both paths used 2MASS_Ks with
+maglim 99 and action keep, zero extinction, and removed dark compact objects.
+The accepted pair counts were 56,208 and 55,587, respectively. Direct Monte Carlo
+standard errors by mass bin were 0.14–0.41 percentage points. The histogram
+used seed 971 (native seed 20261209), up to 4096 motion pairs per cell,
+0.5 mas/yr speed bins, 72 direction bins and bilinear distance interpolation.
+The percentages describe this field and selection.
+
+Roman source photometry in MOASARC
+----------------------------------
+
+The Huston2025 MIST v1.2 WFIRST isochrones provide native Vega magnitudes
+in Z087 and W146. These are the historical WFIRST passbands. Translating
+dataset labels to F087 and F146 does not change the filter response.
+For AB-calibrated data in microjanskys, configure SynthPop with both bands,
+keep the whole source population, request log_L and log_Teff (or log_R),
+and include the native ConvertMistMags processor with
+``conversions={"AB": ["Z087", "W146"]}``. Use the AB flux zero point for
+this table. The genulens Roman2024 Vega calibration is specific to its grid.
+
+.. code-block:: python
+
+   import math
+   from gapmoe import Histogram, MagnitudeCalibration, Model, ParamType
+
+   histogram = Histogram.prepare(
+       "runs/huston-wfirst", galaxy=field, l=field.l_deg, b=field.b_deg,
+       source_bands=("Z087", "W146"),
+   )
+   galaxy = Model(
+       ParamType(parallax=True, distance="sample"), l=field.l_deg, b=field.b_deg,
+       backend=histogram, extinction={"Z087": A_Z087_rc, "W146": A_W146_rc},
+       dm_rc=dm_rc,
+   )
+   zp_ab = 2.5 * math.log10(3631e6)
+   calibrations = {"Z087": MagnitudeCalibration("Fs_F087", zp_ab),
+                   "W146": MagnitudeCalibration("Fs_F146", zp_ab)}
+   model.photometry(reference="F146")
+   model.galactic_prior(
+       galaxy, source_photometry="joint_cmd", source_from_provider=True,
+       calibrations=calibrations, source_context={"vEarth": v_earth},
+   )
+
+The table stores intrinsic magnitudes. The model applies the distance
+modulus and the supplied extinction when evaluating apparent fluxes.
+Use ``source_photometry="conditional"`` and proper priors on both sampled
+fluxes to condition on the measured colour and brightness.
+
 Train and reuse a density
 -------------------------
 
