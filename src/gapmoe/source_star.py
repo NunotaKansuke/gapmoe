@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 import inspect
 from typing import Callable, NamedTuple
 
@@ -11,7 +10,14 @@ import numpy as np
 
 
 # CMD 3.9 Roman2024, Vega magnitudes (mean WFI effective area, March 2024).
-ROMAN_ISOCHRONE_TABLE = Path(__file__).with_name("data") / "parsec_roman2024.txt"
+def __getattr__(name):
+    if name == "ROMAN_ISOCHRONE_TABLE":
+        import genulens
+
+        return genulens.resolve_isochrone_table()
+    raise AttributeError(name)
+
+
 ROMAN_AB_MINUS_VEGA = {
     "F062": 0.14585973, "F087": 0.49776147, "F106": 0.66927974, "F129": 0.96410804,
     "F146": 1.03059436, "F158": 1.30979096, "F184": 1.57079255, "F213": 1.83150588,

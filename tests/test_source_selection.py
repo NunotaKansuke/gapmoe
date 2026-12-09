@@ -158,6 +158,28 @@ def test_cmd_prior_table_evaluates_apparent_magnitude_color_and_flux_density() -
     assert evidence.evidence_by_component[0, 0] == pytest.approx(0.0625)
 
 
+def test_cmd_prior_preserves_probability_lost_outside_finite_grid() -> None:
+    samples = IsochroneSampleGrid(
+        absolute_magnitudes={
+            "Imag": np.asarray([1.0, 3.0, 20.0]),
+            "Vmag": np.asarray([1.5, 4.0, 21.0]),
+        },
+        radius_rsun=np.ones(3),
+        weights=np.asarray([1.0, 1.0, 2.0]),
+    )
+    table = CmdPriorTable.from_isochrone_samples(
+        {6: samples},
+        CmdCoordinates(reference_band="Imag", blue_band="Vmag", red_band="Imag"),
+        reference_edges=np.asarray([0.0, 2.0, 4.0]),
+        color_edges=np.asarray([0.0, 1.0, 2.0]),
+        smoothing_sigma_bins=0.0,
+    )
+
+    bin_area = np.diff(table.reference_edges)[:, None] * np.diff(table.color_edges)[None, :]
+    assert np.sum(table.density_by_component[0] * bin_area) == pytest.approx(0.5)
+    assert table.metadata["probability_inside_grid_by_component"] == pytest.approx([0.5])
+
+
 def test_genulens_source_model_selects_default_table_from_bands() -> None:
     calls = []
 

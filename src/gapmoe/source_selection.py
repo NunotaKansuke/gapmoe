@@ -253,7 +253,10 @@ class GenulensSourceModel:
     isochrone_table_path: str | None = None
     offset_provider: OffsetProvider | None = None
     min_initial_mass_msun: float = 0.09
-    max_initial_mass_msun: float = 1.0
+    # Request the full birth-IMF range.  Genulens intersects this with the
+    # live mass support of every age/metallicity isochrone, avoiding both a
+    # fixed 1-Msun giant truncation and a pile-up on the final isochrone row.
+    max_initial_mass_msun: float = 100.0
     # CMD likelihoods for a precise source can be dominated by short-lived
     # post-main-sequence phases.  A random IMF draw represents those phases
     # with one or zero rows, then histogram smoothing can turn that accident
@@ -261,6 +264,7 @@ class GenulensSourceModel:
     # points instead.  This is intentionally much denser than the legacy
     # 4096 Monte-Carlo draws.
     cmd_imf_quadrature_points: int = 8192
+    cmd_isochrone_subdivisions: int = 4
     samples_per_population_point: int = 4096
 
     def build_evidence_grid(
@@ -270,6 +274,8 @@ class GenulensSourceModel:
         cmd_prior: "CmdPriorTable | None" = None,
     ) -> "SourceEvidenceGrid":
         distances = np.asarray(distance_pc, dtype=float)
+        if isinstance(self.source_data, SourceSelection) and not self.source_data.cuts:
+            return SourceEvidenceGrid.unit_evidence(distances, n_components=11)
         if cmd_prior is not None:
             if not isinstance(self.source_data, SourceSelection):
                 raise TypeError("a CMD table can produce hard-selection evidence only from SourceSelection")
@@ -283,8 +289,6 @@ class GenulensSourceModel:
                 offset_provider=self.offset_provider or (lambda component, distance: {}),
                 component_indices=range(11),
             )
-        if isinstance(self.source_data, SourceSelection) and not self.source_data.cuts:
-            return SourceEvidenceGrid.unit_evidence(distances, n_components=11)
         if self.offset_provider is None and _uses_apparent_photometry(self.source_data):
             raise ValueError(
                 "apparent source data requires offset_provider with distance modulus and extinction"
@@ -332,6 +336,7 @@ class GenulensSourceModel:
             min_initial_mass_msun=self.min_initial_mass_msun,
             max_initial_mass_msun=self.max_initial_mass_msun,
             imf_quadrature_points=self.cmd_imf_quadrature_points,
+            isochrone_subdivisions=self.cmd_isochrone_subdivisions,
             samples_per_population_point=self.samples_per_population_point,
         ).build(
             coordinates,
@@ -641,6 +646,7 @@ class CmdPriorTable:
         )
         log_radius_moment = np.zeros_like(density)
         log_radius_square_moment = np.zeros_like(density)
+        probability_inside_grid: list[float] = []
         bin_areas = np.diff(reference_edges_array)[:, None] * np.diff(color_edges_array)[None, :]
         for column, component in enumerate(components):
             samples = samples_by_component[int(component)]
@@ -652,6 +658,7 @@ class CmdPriorTable:
                 bins=(reference_edges_array, color_edges_array),
                 weights=weights,
             )
+            raw_counts_sum = float(np.sum(counts))
             log_radius = np.log(np.asarray(samples.radius_rsun, dtype=float))
             first_moment, _, _ = np.histogram2d(
                 reference, color, bins=(reference_edges_array, color_edges_array), weights=weights * log_radius
@@ -668,7 +675,14 @@ class CmdPriorTable:
                 counts = _gaussian_smooth_2d(counts, sigma_reference, sigma_color)
                 first_moment = _gaussian_smooth_2d(first_moment, sigma_reference, sigma_color)
                 second_moment = _gaussian_smooth_2d(second_moment, sigma_reference, sigma_color)
-            normalisation = float(np.sum(counts))
+            # Keep the density normalised to the full source population, not
+            # merely to the rows that happen to fall inside this finite CMD
+            # chart.  Renormalising after histogram truncation spuriously
+            # boosts bright-star evidence by a component-dependent factor.
+            normalisation = float(np.sum(weights))
+            probability_inside_grid.append(
+                raw_counts_sum / normalisation if normalisation > 0.0 else 0.0
+            )
             if normalisation > 0.0:
                 density[column] = counts / normalisation / bin_areas
                 log_radius_moment[column] = first_moment / normalisation / bin_areas
@@ -688,6 +702,7 @@ class CmdPriorTable:
                     if smoothing is not None
                     else {"sigma_bins": smoothing_sigma_bins}
                 ),
+                "probability_inside_grid_by_component": probability_inside_grid,
             },
         )
 
@@ -969,8 +984,9 @@ class GenulensCmdPriorBuilder:
     population_points_provider: PopulationPointProvider | None = None
     population_component_mapper: PopulationComponentMapper = genulens_population_component
     min_initial_mass_msun: float = 0.09
-    max_initial_mass_msun: float = 1.0
+    max_initial_mass_msun: float = 100.0
     imf_quadrature_points: int = 8192
+    isochrone_subdivisions: int = 4
     samples_per_population_point: int = 4096
 
     def build(
@@ -985,6 +1001,8 @@ class GenulensCmdPriorBuilder:
     ) -> CmdPriorTable:
         if self.imf_quadrature_points <= 0:
             raise ValueError("imf_quadrature_points must be positive")
+        if self.isochrone_subdivisions <= 0:
+            raise ValueError("isochrone_subdivisions must be positive")
         samples = {
             int(component): self._sample_component(int(component), coordinates, index)
             for index, component in enumerate(component_indices)
@@ -998,8 +1016,15 @@ class GenulensCmdPriorBuilder:
             smoothing=smoothing,
             metadata={
                 "backend": "genulens.ForwardSourceGenerator",
-                "cmd_sampling": "deterministic_equal_imf_probability_quadrature",
+                "cmd_sampling": (
+                    "genulens_component_quadrature"
+                    if self.population_points_provider is None and hasattr(self.generator, "component_quadrature")
+                    else "isochrone_segment_stratified_imf_quadrature"
+                    if hasattr(self.generator, "isochrone_stratified_quadrature")
+                    else "deterministic_equal_imf_probability_quadrature"
+                ),
                 "imf_quadrature_points": self.imf_quadrature_points,
+                "isochrone_subdivisions": self.isochrone_subdivisions,
                 "samples_per_population_point": self.samples_per_population_point,
                 "min_initial_mass_msun": self.min_initial_mass_msun,
                 "max_initial_mass_msun": self.max_initial_mass_msun,
@@ -1012,6 +1037,17 @@ class GenulensCmdPriorBuilder:
         coordinates: CmdCoordinates,
         component_position: int,
     ) -> IsochroneSampleGrid:
+        if self.population_points_provider is None and hasattr(self.generator, "component_quadrature"):
+            result, weights = self.generator.component_quadrature(
+                self.population_component_mapper(component),
+                self.min_initial_mass_msun, self.max_initial_mass_msun, self.isochrone_subdivisions,
+            )
+            observables = GenulensSourceEvidenceBuilder._samples_from_result(result, 10.0, {})
+            return IsochroneSampleGrid(
+                absolute_magnitudes={band: observables.absolute_magnitudes[band] for band in coordinates.bands},
+                radius_rsun=observables.radius_rsun,
+                weights=np.asarray(weights, dtype=float),
+            )
         points = self._population_points(component)
         absolute_magnitudes: dict[str, list[np.ndarray]] = {band: [] for band in coordinates.bands}
         radii: list[np.ndarray] = []
@@ -1021,14 +1057,21 @@ class GenulensCmdPriorBuilder:
             if population_weight <= 0.0:
                 continue
             query = self._query(component, point)
+            stratified = getattr(self.generator, "isochrone_stratified_quadrature", None)
             quadrature = getattr(self.generator, "imf_quadrature", None)
-            if quadrature is None:
+            if stratified is None and quadrature is None:
                 raise RuntimeError(
-                    "The installed genulens binding lacks ForwardSourceGenerator.imf_quadrature. "
-                    "Build genulens with the source-CMD IMF-quadrature API; random source draws are "
-                    "not valid for a precision CMD likelihood."
+                    "The installed genulens binding lacks a deterministic source-CMD "
+                    "quadrature API; random source draws are not valid for a precision CMD likelihood."
                 )
-            result = quadrature(query, self.imf_quadrature_points)
+            if stratified is not None:
+                result, quadrature_weights = stratified(
+                    query, self.isochrone_subdivisions
+                )
+                quadrature_weights = np.asarray(quadrature_weights, dtype=float)
+            else:
+                result = quadrature(query, self.imf_quadrature_points)
+                quadrature_weights = None
             observables = GenulensSourceEvidenceBuilder._samples_from_result(result, 10.0, {})
             for band in coordinates.bands:
                 try:
@@ -1037,9 +1080,14 @@ class GenulensCmdPriorBuilder:
                     raise ValueError(f"genulens source table is missing CMD band {band!r}") from exc
             radii.append(np.asarray(observables.radius_rsun, dtype=float))
             n_rows = len(observables.radius_rsun)
-            # imf_quadrature uses equal-probability bins of the IMF CDF, so
-            # every returned point has the same quadrature weight.
-            weights.append(np.full(n_rows, population_weight / n_rows, dtype=float))
+            if quadrature_weights is None:
+                quadrature_weights = np.full(n_rows, 1.0 / n_rows, dtype=float)
+            if quadrature_weights.shape != (n_rows,) or np.any(quadrature_weights < 0.0):
+                raise ValueError("genulens returned invalid source-CMD quadrature weights")
+            weight_sum = float(np.sum(quadrature_weights))
+            if not np.isfinite(weight_sum) or weight_sum <= 0.0:
+                raise ValueError("genulens source-CMD quadrature weights have non-positive sum")
+            weights.append(population_weight * quadrature_weights / weight_sum)
         if not weights:
             raise ValueError(f"source population has no positive-weight points for component {component}")
         return IsochroneSampleGrid(
@@ -1096,7 +1144,7 @@ class GenulensSourceEvidenceBuilder:
     population_points_provider: PopulationPointProvider | None = None
     population_component_mapper: PopulationComponentMapper = genulens_population_component
     min_initial_mass_msun: float = 0.09
-    max_initial_mass_msun: float = 1.0
+    max_initial_mass_msun: float = 100.0
     samples_per_population_point: int = 4096
 
     @classmethod

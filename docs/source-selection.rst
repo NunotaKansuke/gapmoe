@@ -141,3 +141,19 @@ Jacobian. source_from_provider=True registers the population radius and, in
 joint mode, the flux supports. For an empirical radius set source_from_provider
 to False, call model.theta_star(relation), and in joint mode declare CmdFluxSupport
 for each calibrated flux. The photometric likelihood is used in all four cases.
+
+Roman WFI
+---------
+
+For a Koshimoto field pass e.g. `source_bands=("F087mag", "F146mag")` to
+`Histogram.prepare`. Pure WFI pairs use genulens' Roman2024 Vega isochrones.
+For source fluxes in microjanskys use the band-specific Vega zero points::
+
+    cal = {b: MagnitudeCalibration.roman_microjy(b, "Fs_" + b.removesuffix("mag"))
+           for b in ("F087mag", "F146mag")}
+    model.galactic_prior(galaxy, source_photometry="joint_cmd",
+                         source_from_provider=True, calibrations=cal)
+
+Use apparent fluxes and specify the sightline extinction separately on the
+GAPMOE model. Previously saved tables retain the model that generated them.
+Prepare a new directory to use Roman2024 and the native component quadrature.

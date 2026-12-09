@@ -29,6 +29,16 @@ class MagnitudeCalibration:
     flux_unit: float = 1.0
     extinction_convention: str = "apparent"
 
+    @classmethod
+    def roman_microjy(cls, band: str, flux_name: str):
+        """Calibrate Roman WFI flux in microjanskys to apparent Vega magnitude."""
+        from .source_star import ROMAN_AB_MINUS_VEGA
+
+        name = band.removesuffix("mag")
+        if name not in ROMAN_AB_MINUS_VEGA:
+            raise ValueError(f"Unknown Roman WFI band {band!r}")
+        return cls(flux_name, 2.5 * math.log10(3631e6) - ROMAN_AB_MINUS_VEGA[name])
+
     def __post_init__(self):
         if not isinstance(self.flux_name, str) or not self.flux_name:
             raise ValueError("flux_name must be a non-empty string")
