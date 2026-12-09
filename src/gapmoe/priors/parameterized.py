@@ -505,6 +505,7 @@ class ParameterizedGalaxyModel:
         context=None,
         magnitudes=None,
         joint=False,
+        theta_star_mas=None,
     ):
         """Return the marginal density and one matching conditional draw.
 
@@ -516,11 +517,12 @@ class ParameterizedGalaxyModel:
         if joint and magnitudes is None:
             raise ValueError("joint source photometry requires magnitudes")
         self._prepare_integration(magnitudes)
-        view = self._view(magnitudes, joint=joint, context=context)
+        view = self._view(magnitudes, joint=joint, context=context, theta_star_mas=theta_star_mas)
         engine = self._jax_engine(
             magnitudes,
             joint=joint,
             context=context,
+            theta_star_mas=theta_star_mas,
         )
         theta = jnp.asarray(theta)
         uniforms = jnp.asarray(uniforms)

@@ -233,6 +233,25 @@ class Model:
             theta_star_mas=theta_star_mas,
         )
 
+    def log_density_and_physical(
+        self,
+        theta,
+        *,
+        uniforms,
+        context=None,
+        magnitudes=None,
+        joint=False,
+        theta_star_mas=None,
+    ):
+        return self._model.log_density_and_physical(
+            theta,
+            uniforms=uniforms,
+            context=context,
+            magnitudes=magnitudes,
+            joint=joint,
+            theta_star_mas=theta_star_mas,
+        )
+
     def is_valid(self, theta, *, context=None):
         return self._model.is_valid(theta, context=context)
 

@@ -49,3 +49,13 @@ for JAX-vectorized evaluation.
 The physical model is available as ``model.physical`` for diagnostic work such
 as evaluating the five-dimensional histogram density directly. Inference code
 should use ``Model`` so the parameterization Jacobian is included.
+
+For samplers that save physical parameters, use
+``model.log_density_and_physical(theta, context=context, uniforms=(u1, u2))``.
+It returns the log density and a dictionary of physical parameters. Supply two
+independent uniform draws in [0, 1) to select hidden coordinates when using
+a supported marginalized parameterization.
+
+For the bundled Flow, ``model.physical.sample_kernel(key, ds=8.5, source_group=0)``
+draws a lens conditional on source distance (kpc) and source group (0 through
+4). The output order is ``(ML, DL, DS, mu_N, mu_E)``.

@@ -322,6 +322,14 @@ class GalaxyModel:
             context=context,
         )
 
+    def sample_kernel(self, key, *, ds, source_group):
+        """Draw (ML, DL, DS, mu_N, mu_E) for a fixed source distance and group."""
+        sampler = getattr(self.density, "sample_kernel", None)
+        if sampler is None:
+            raise TypeError("sample_kernel requires a Flow backend")
+        return sampler(key, ds, source_group)
+
+
 class Workspace:
     """Internal workspace for preparing event-local histogram artifacts.
 

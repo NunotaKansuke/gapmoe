@@ -47,7 +47,7 @@ _RELEASES = {
 }
 
 
-def get_flow_release(name: str = "default") -> FlowRelease:
+def get_flow_release(name: str = "rate-included-v1") -> FlowRelease:
     try:
         return _RELEASES[name]
     except KeyError as exc:

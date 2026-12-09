@@ -87,3 +87,23 @@ def test_model_flow_backend_agrees_with_rate_included_provider():
     theta = jnp.array([8000., 30., 0.1, 0.002, 0.08, 0.12, 8.5])
     context = {"thS": 0.001, "vEarth": (0., 0.)}
     assert jnp.isfinite(model.log_density(theta, context=context))
+
+    value, draw = model.log_density_and_physical(theta, context=context, uniforms=(0.37, 0.73))
+    assert float(value) == pytest.approx(float(model.log_density(theta, context=context)))
+    assert float(draw["DS"]) == pytest.approx(8.5)
+    for group in (0, 3, 4):
+        sample = model.physical.sample_kernel(jax.random.key(group), ds=8.5, source_group=group)
+        assert sample.shape == (5,)
+        assert jnp.all(jnp.isfinite(sample))
+        assert sample[0] > 0 and 0 < sample[1] < sample[2] == 8.5
+
+    marginalized = Model(
+        ParamType(parallax=True, distance="marginalize"), l=0., b=-3.,
+        source=model.source, backend=Flow(),
+    )
+    value, draw = marginalized.log_density_and_physical(
+        theta[:-1], context=context, uniforms=(0.37, 0.73),
+    )
+    assert jnp.isfinite(value)
+    assert float(value) == pytest.approx(float(marginalized.log_density(theta[:-1], context=context)))
+    assert 0 < draw["DL"] < draw["DS"]

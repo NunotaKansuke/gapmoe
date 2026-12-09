@@ -72,7 +72,7 @@ class FlowPackage:
         return self.root / self.manifest.source_distance_grid
 
     @classmethod
-    def bundled(cls, release: str = "default") -> "FlowPackage":
+    def bundled(cls, release: str = "rate-included-v1") -> "FlowPackage":
         root = files("gapmoe.data").joinpath("flows", release)
         try:
             return cls.open(Path(root))
