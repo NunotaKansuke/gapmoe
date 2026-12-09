@@ -13,6 +13,7 @@ fits through :class:`gapmoe.Model`. Install the flow extra to use :class:`gapmoe
    workflow
    parameterizations
    source-selection
+   synthpop
 
 .. toctree::
    :maxdepth: 2

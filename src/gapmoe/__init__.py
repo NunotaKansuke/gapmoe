@@ -5,6 +5,8 @@ __all__ = [
     "IsochroneSampleGrid",
     "ThetaStarEstimate",
     "theta_star_from_cmd",
+    "SynthPopEvents",
+    "SynthPopFlow",
     "Flow",
     "Histogram",
     "Isochrone",
@@ -33,6 +35,12 @@ def __getattr__(name):
     if name == "IsochroneSampleGrid":
         from .source_selection import IsochroneSampleGrid
         return IsochroneSampleGrid
+    if name == "SynthPopFlow":
+        from .synthpop_flow import SynthPopFlow
+        return SynthPopFlow
+    if name == "SynthPopEvents":
+        from .synthpop import SynthPopEvents
+        return SynthPopEvents
     if name == "ParamType":
         from .param_types import ParamType
         return ParamType
