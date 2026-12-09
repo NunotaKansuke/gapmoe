@@ -30,6 +30,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+flow = [
+  "equinox",
+  "flowjax",
+]
 examples = [
   "corner",
   "emcee",
@@ -58,7 +62,7 @@ Issues = "https://github.com/NunotaKansuke/gapmoe/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-gapmoe = ["data/*.txt"]
+gapmoe = ["data/*.txt", "data/flows/*/*.json", "data/flows/*/*.npz", "data/flows/*/*/*.json", "data/flows/*/*/*.eqx", "data/flows/*/*/*/*.json", "data/flows/*/*/*/*.eqx"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

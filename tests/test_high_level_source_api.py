@@ -96,6 +96,38 @@ def test_public_api_exposes_only_the_parameterization_selector():
     assert not hasattr(priors, "CmdGalacticModel")
 
 
+def test_e06_smooth_interpolation_is_threaded_through_high_level_factories(monkeypatch, fake_genulens_root):
+    from gapmoe.priors.high_level import GalaxyModel
+
+    captured = {}
+
+    class Density:
+        murel = type("Murel", (), {"interpolation": "bilinear"})()
+
+    def fake_histogram(pre_run, *, murel_interpolation):
+        captured["from_pre_run"] = murel_interpolation
+        return Density()
+
+    monkeypatch.setattr("gapmoe.density.HistogramDensity.from_pre_run", fake_histogram)
+    monkeypatch.setattr(GalaxyModel, "__post_init__", lambda self: None)
+    pre_run = type("PreRun", (), {"l_deg": 1.0, "b_deg": -3.9})()
+    isochrone = type("Isochrone", (), {"table": object()})()
+    model = GalaxyModel.from_pre_run(
+        pre_run,
+        isochrone=isochrone,
+        extinction_at_rc={},
+        murel_interpolation="bilinear",
+    )
+    assert captured["from_pre_run"] == "bilinear"
+    assert model.provider_metadata()["murel_interpolation"] == "bilinear"
+
+    workspace = Workspace(genulens_root=fake_genulens_root)
+    workspace._prepared = pre_run
+    monkeypatch.setattr(GalaxyModel, "from_pre_run", classmethod(lambda cls, *args, **kwargs: kwargs))
+    options = workspace.galactic_model(isochrone, murel_interpolation="bilinear")
+    assert options["murel_interpolation"] == "bilinear"
+
+
 def test_prepare_requires_a_sightline(tmp_path, fake_genulens_root):
     model = Workspace(genulens_root=fake_genulens_root)
 

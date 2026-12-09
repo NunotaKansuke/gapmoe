@@ -8,6 +8,8 @@ __all__ = [
     "SourcePopulation",
     "AgeMetallicityPoint",
     "calc_vEarth",
+    "MagnitudeCalibration",
+    "MoasarcGalaxyProvider",
 ]
 
 
@@ -25,6 +27,12 @@ def __getattr__(name):
     if name == "calc_vEarth":
         from .param_types import calc_vEarth
         return calc_vEarth
+    if name in {"MagnitudeCalibration", "MoasarcGalaxyProvider"}:
+        from .moasarc_provider import MagnitudeCalibration, MoasarcGalaxyProvider
+        return {
+            "MagnitudeCalibration": MagnitudeCalibration,
+            "MoasarcGalaxyProvider": MoasarcGalaxyProvider,
+        }[name]
     if name in {"SourcePopulation", "AgeMetallicityPoint"}:
         from .source_selection import AgeMetallicityPoint, SourcePopulation
         return {"SourcePopulation": SourcePopulation, "AgeMetallicityPoint": AgeMetallicityPoint}[name]

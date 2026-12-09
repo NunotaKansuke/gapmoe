@@ -135,6 +135,7 @@ class GalaxyModel:
         dm_rc: float | None = None,
         dust_scale_height_pc: float = 164.0,
         include_event_rate: bool = True,
+        murel_interpolation: str = "nearest",
     ) -> "GalaxyModel":
         """Create a histogram-backed model using the pre-run sightline.
 
@@ -145,7 +146,9 @@ class GalaxyModel:
         from gapmoe.density import HistogramDensity
 
         return cls(
-            density=HistogramDensity.from_pre_run(pre_run),
+            density=HistogramDensity.from_pre_run(
+                pre_run, murel_interpolation=murel_interpolation
+            ),
             isochrone=isochrone,
             l_deg=float(pre_run.l_deg),
             b_deg=float(pre_run.b_deg),
@@ -154,6 +157,15 @@ class GalaxyModel:
             dust_scale_height_pc=dust_scale_height_pc,
             include_event_rate=include_event_rate,
         )
+
+    def provider_metadata(self) -> dict[str, Any]:
+        """Immutable adapter facts; sampled-distance HMC must require smooth."""
+        return {
+            "mode": "conditional",
+            "include_event_rate": self.include_event_rate,
+            "murel_interpolation": self.density.murel.interpolation,
+            "units": {"ML": "Msun", "DL": "kpc", "DS": "kpc", "mu_N": "mas/yr", "mu_E": "mas/yr"},
+        }
 
     def __post_init__(self) -> None:
         if self.isochrone.table is None:
@@ -469,7 +481,7 @@ class Workspace:
         self._save_isochrone(built, smoothing_sigma_bins)
         return built
 
-    def galactic_model(self, isochrone: IsochroneModel, *, include_event_rate: bool = True) -> GalaxyModel:
+    def galactic_model(self, isochrone: IsochroneModel, *, include_event_rate: bool = True, murel_interpolation: str = "nearest") -> GalaxyModel:
         """Return the five-dimensional event prior for an isochrone model."""
 
         if self._prepared is None:
@@ -481,6 +493,7 @@ class Workspace:
             dm_rc=self._settings.get("dm_rc"),
             dust_scale_height_pc=self._settings["dust_scale_height_pc"],
             include_event_rate=include_event_rate,
+            murel_interpolation=murel_interpolation,
         )
 
     def _extinction_for(self, isochrone: IsochroneModel) -> Mapping[str, float]:
