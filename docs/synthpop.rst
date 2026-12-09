@@ -65,3 +65,40 @@ a new field or source selection. Validate against independent stars, including
 the distance correlation, proper-motion directions and Einstein timescale
 tails, before using a checkpoint for inference. The bundled genulens Flow
 and its component-conditioned source model are a separate release.
+
+Draw fresh stars directly
+-------------------------
+
+Supply dedicated SynthPop models for the same narrow sightline. Pass the
+same model twice for identical lens and source configurations.
+
+.. code-block:: python
+
+   from gapmoe import SynthPopDirectEvents
+
+   field = SynthPopDirectEvents(
+       lens_model, source_model, l_deg=l_deg, b_deg=b_deg, solid_angle_deg2=0.01,
+   )
+   events = field.sample(100_000, rng=42)
+   weights = events["weight"]
+
+Setup tabulates native expected counts per population and distance shell,
+including configured low-mass generation limits. The source shell probability
+includes the number of foreground lenses, counting half of its own shell.
+When both stars occupy the same shell, two uniform-in-volume draws are sorted.
+Each population's IMF, age, metallicity, evolution, extinction and velocity
+routines run at the new positions. Magnitude cuts and row-wise post-processing
+apply before pairs are returned. Columns and weights use the catalog sampler's
+physical conventions. Both stars are fresh for every proposal.
+
+Keep the configured models dedicated to this field. Native stellar draws and
+Monte Carlo shell counts use SynthPop's NumPy random state. Record its seed
+as well as the proposal seed. Field-wide post-processing, end-of-field
+kinematics, alternate star generators and mass-loss option 3 require the
+catalog path. Row-wise post-processors must preserve the internal pair ID
+and physical column meanings.
+
+For sparse selections, sample_proposals(n, rng=rng) tries a fixed number of
+pairs and returns those that survive. sample fills the requested count in
+batches with a configurable max_proposals budget (default 100 times the
+requested count). The proposals metadata records the number tried.

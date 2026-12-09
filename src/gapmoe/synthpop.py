@@ -24,6 +24,24 @@ def _catalog_columns(catalog, names):
     return columns
 
 
+def _motion_basis(l_deg, b_deg):
+    # The SynthPop mul column already contains cos(b). Rotate the two
+    # tangent basis vectors once; the sampling loop uses only array math.
+    angular_speed = u.mas / u.yr
+    basis = SkyCoord(l=[l_deg, l_deg]*u.deg, b=[b_deg, b_deg]*u.deg,
+                     pm_l_cosb=[1, 0]*angular_speed, pm_b=[0, 1]*angular_speed,
+                     frame="galactic").icrs
+    return basis.pm_dec.to_value(angular_speed), basis.pm_ra_cosdec.to_value(angular_speed)
+
+
+def _event_columns(mass, dl, ds, mul, mub, basis):
+    north = basis[0][0]*mul + basis[0][1]*mub
+    east = basis[1][0]*mul + basis[1][1]*mub
+    pi_rel = ((ds - dl) / ds) / dl
+    weight = 2 * np.sqrt(KAPPA * mass * pi_rel) * np.hypot(north, east)
+    return dict(ML=mass, DL=dl, DS=ds, mu_N=north, mu_E=east, weight=weight)
+
+
 class SynthPopEvents:
     """Uniform proposals over all foreground lens/source pairs of two number catalogs.
 
@@ -46,14 +64,7 @@ class SynthPopEvents:
         self._ends = np.cumsum(counts, dtype=np.int64)
         if not self._ends.size or self._ends[-1] == 0:
             raise ValueError("no foreground lens/source pairs")
-        # The SynthPop mul column already contains cos(b). Rotate the two
-        # tangent basis vectors once; the sampling loop uses only array math.
-        angular_speed = u.mas / u.yr
-        basis = SkyCoord(l=[l_deg, l_deg]*u.deg, b=[b_deg, b_deg]*u.deg,
-                         pm_l_cosb=[1, 0]*angular_speed, pm_b=[0, 1]*angular_speed,
-                         frame="galactic").icrs
-        self._north = basis.pm_dec.to_value(angular_speed)
-        self._east = basis.pm_ra_cosdec.to_value(angular_speed)
+        self._basis = _motion_basis(l_deg, b_deg)
 
     @classmethod
     def from_models(cls, lens_model, source_model, *, l_deg, b_deg, solid_angle_deg2):
@@ -87,11 +98,8 @@ class SynthPopEvents:
         dl, ds = self._lens["Dist"][lens], self._source["Dist"][source]
         mul = self._lens["mul"][lens] - self._source["mul"][source]
         mub = self._lens["mub"][lens] - self._source["mub"][source]
-        north = self._north[0]*mul + self._north[1]*mub
-        east = self._east[0]*mul + self._east[1]*mub
-        pi_rel = ((ds - dl) / ds) / dl
-        weight = 2 * np.sqrt(KAPPA * mass * pi_rel) * np.hypot(north, east)
-        return Table(dict(ML=mass, DL=dl, DS=ds, mu_N=north, mu_E=east, weight=weight,
+        columns = _event_columns(mass, dl, ds, mul, mub, self._basis)
+        return Table(dict(**columns,
                           source_pop=self._source["pop"][source], lens_pop=self._lens["pop"][lens],
                           source_index=source, lens_index=lens),
                      meta=dict(l_deg=self.l_deg, b_deg=self.b_deg, pair_count=self.pair_count,

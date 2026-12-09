@@ -6,6 +6,7 @@ __all__ = [
     "ThetaStarEstimate",
     "theta_star_from_cmd",
     "SynthPopEvents",
+    "SynthPopDirectEvents",
     "SynthPopFlow",
     "Flow",
     "Histogram",
@@ -38,6 +39,9 @@ def __getattr__(name):
     if name == "SynthPopFlow":
         from .synthpop_flow import SynthPopFlow
         return SynthPopFlow
+    if name == "SynthPopDirectEvents":
+        from .synthpop_direct import SynthPopDirectEvents
+        return SynthPopDirectEvents
     if name == "SynthPopEvents":
         from .synthpop import SynthPopEvents
         return SynthPopEvents
