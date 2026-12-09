@@ -40,7 +40,8 @@ For example, parameterizations that use finite-source information need
 
 .. code-block:: python
 
-   logp = model.log_density(theta, context={"thS": theta_star_mas})
+   context = {"thS": theta_star_mas, "vEarth": v_earth_ne}
+   logp = model.log_density(theta, context=context)
 
 Use ``model.to_physical(theta, context=...)`` to inspect the corresponding
 ``(ML, DL, DS, mu_N, mu_E)`` values. ``model.log_density_batch`` is suitable
@@ -56,6 +57,6 @@ It returns the log density and a dictionary of physical parameters. Supply two
 independent uniform draws in [0, 1) to select hidden coordinates when using
 a supported marginalized parameterization.
 
-For the bundled Flow, ``model.physical.sample_kernel(key, ds=8.5, source_group=0)``
+For a worked example using :doc:`flow`, ``model.physical.sample_kernel(key, ds=8.5, source_group=0)``
 draws a lens conditional on source distance (kpc) and source group (0 through
 4). The output order is ``(ML, DL, DS, mu_N, mu_E)``.

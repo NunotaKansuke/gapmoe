@@ -1,57 +1,56 @@
-Getting started
-===============
+Prepare a histogram
+===================
 
-Installation
-------------
+Install GAPMOE from the checkout with ``python -m pip install .``. Building the
+pinned genulens dependency requires Git, a C++ compiler, CMake and GSL.
+For a pretrained model on a supported bulge sightline, see :doc:`flow`.
 
-Install the package and its bundled ``genulens`` dependency:
-
-.. code-block:: bash
-
-   pip install gapmoe
-
-For local development and documentation builds:
-
-.. code-block:: bash
-
-   pip install -e ".[dev,docs]"
-
-Units and density variables
----------------------------
-
-The histogram density uses ``ML`` in solar masses, ``DL`` and ``DS`` in kpc,
-and ``mu_N``/``mu_E`` in mas per year. The public :class:`gapmoe.Model` accepts
-light-curve coordinates selected by :class:`gapmoe.ParamType`; it converts them
-to these physical variables internally.
-
-Preparing an event
+Choose a sightline
 ------------------
 
-Only sky coordinates are normally required. The default preprocessor runs
-until its statistical error target is met and records all generated artifacts
-in a per-event directory.
+``Histogram.prepare`` creates a new directory for a Galactic longitude and
+latitude in degrees. The default generator uses the Koshimoto model in
+genulens. For example, to prepare Roman source photometry alongside the
+Galactic prior:
 
 .. code-block:: python
 
-   from gapmoe.pre_runner import PreRunner
+   from gapmoe import Histogram
 
-   runner = PreRunner(output_dir="runs")
-   pre_run = runner.run(
-       ra_deg=270.0,
-       dec_deg=-30.0,
-       run_name="event-001",
+   backend = Histogram.prepare(
+       "runs/roman-field", l=1.0, b=-3.0,
+       galaxy="koshimoto", source_bands=("F087mag", "F146mag"),
    )
 
-``PreRunner`` also accepts Galactic longitude and latitude through ``l=`` and
-``b=``. Supplying mutually inconsistent coordinate aliases raises an error.
+With the defaults, preparation refines the motion counts for each distance
+pair up to the draw limit or the precision target. For a quick installation
+check, use the small grid in the repository README. For SynthPop, pass a
+configured field as ``galaxy`` and select its native bands; see :doc:`synthpop`.
 
-For a source checkout of genulens, select the CLI integration explicitly:
+Reuse the prepared table
+------------------------
 
 .. code-block:: python
 
-   runner = PreRunner(genulens_root="../genulens", backend="cli")
-   runner.check_environment()
+   from gapmoe import Histogram, Model, ParamType
 
-Advanced preprocessing arguments such as distance ranges, bin widths, and
-simulation counts remain available, but should generally be left at their
-scientific defaults.
+   backend = Histogram.open("runs/roman-field")
+   model = Model(
+       ParamType(parallax=True, distance="sample"),
+       l=backend.pre_run.l_deg, b=backend.pre_run.b_deg, backend=backend,
+   )
+   print(model.names)
+
+The model restores the prepared source table and distance interpolation setting.
+Its physical coordinates are lens mass in solar masses, lens and source
+distances in kpc, and north/east relative proper motion in mas/yr.
+Continue with :doc:`workflow` to evaluate a light-curve prior or
+:doc:`source-selection` to include photometry.
+
+Existing PreRunner workflows
+----------------------------
+
+``PreRunner.run`` also accepts equatorial coordinates (``ra_deg``, ``dec_deg``)
+and can run tools from a genulens CLI checkout. Keep this route when
+reproducing tables made with it. Preparing a new component-conditioned joint
+motion histogram uses ``Histogram.prepare``.

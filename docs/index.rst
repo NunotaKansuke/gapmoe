@@ -1,7 +1,7 @@
 gapmoe
 ======
 
-Build Galactic microlensing priors from event-local Genulens histograms
+Build Galactic microlensing priors from event-local genulens or SynthPop histograms
 or the bundled rate-weighted Flow. Both backends accept sampled-distance
 fits through :class:`gapmoe.Model`. Install the flow extra to use :class:`gapmoe.Flow`.
 
@@ -10,6 +10,7 @@ fits through :class:`gapmoe.Model`. Install the flow extra to use :class:`gapmoe
    :caption: User guide
 
    getting-started
+   flow
    workflow
    parameterizations
    source-selection
