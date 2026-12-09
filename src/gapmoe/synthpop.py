@@ -3,25 +3,9 @@
 import numpy as np
 from astropy import units as u
 from astropy.coordinates import SkyCoord
-from astropy.table import Table
+from astropy.table import Table, vstack
 
 from .priors.event_rate import KAPPA
-
-
-def _catalog_columns(catalog, names):
-    columns = {}
-    for name in names:
-        if np.ma.is_masked(catalog[name]):
-            raise ValueError(f"{name} contains masked values")
-        column = np.array(catalog[name], dtype=float, copy=True)
-        if column.ndim != 1 or not np.all(np.isfinite(column)):
-            raise ValueError(f"{name} must be a finite one-dimensional column")
-        columns[name] = column
-    if len({len(column) for column in columns.values()}) != 1:
-        raise ValueError("catalog columns have different lengths")
-    if np.any(columns["Dist"] <= 0):
-        raise ValueError("Dist must be positive (kpc)")
-    return columns
 
 
 def _motion_basis(l_deg, b_deg):
@@ -42,72 +26,182 @@ def _event_columns(mass, dl, ds, mul, mub, basis):
     return dict(ML=mass, DL=dl, DS=ds, mu_N=north, mu_E=east, weight=weight)
 
 
-class SynthPopEvents:
-    """Uniform proposals over all foreground lens/source pairs of two number catalogs.
+class _Field:
+    def __init__(self, model, l, b, area):
+        self.model = model
+        model.init_populations()
+        model.save_data = False
+        model.update_location(l, b, area, solid_angle_unit="deg^2")
+        self.profiles = []
+        self.mass_limits = []
+        if model.parms.kinematics_at_the_end:
+            raise ValueError("field-dependent kinematics require a full SynthPop catalog")
+        if not model.populations:
+            raise ValueError("SynthPop model has no populations")
+        for pop in model.populations:
+            if pop.generator.generator_name != "StarGenerator" or pop.lost_mass_option == 3:
+                raise ValueError("direct sampling requires StarGenerator and lost_mass_option other than 3")
+            edges = np.arange(0, pop.max_distance + pop.step_size, pop.step_size)
+            mean = pop.imf.average_mass(min_mass=pop.min_mass, max_mass=pop.max_mass)
+            correction = pop.get_mass_loss_for_option(pop.lost_mass_option)
+            counts, _ = pop.get_n_star_expected(edges, mean, correction)
+            counts = np.asarray(counts) / pop.scale_factor
+            floor = np.full(len(counts), float(pop.min_mass))
+            band, limit, _ = model.parms.maglim
+            if (pop.skip_lowmass_stars and model.parms.obsmag and limit <= 50
+                    and not isinstance(pop.evolution, list)):
+                floor = np.clip(pop.evolution.get_mass_min(band, limit, edges[:-1],
+                                                           pop.age.get_maximum_age()),
+                                pop.min_mass, pop.max_mass)
+                upper = pop.imf.F_imf(pop.max_mass)
+                counts *= (upper - pop.imf.F_imf(floor)) / (upper - pop.imf.F_imf(pop.min_mass))
+            self.mass_limits.append(floor)
+            if np.any(counts < 0) or not np.all(np.isfinite(counts)):
+                raise ValueError("invalid SynthPop shell counts")
+            self.profiles.append((edges, counts))
+            pop.population_density.average_mass = mean * correction
+            pop.population_density.av_mass_corr = correction
 
-    Both catalogs describe the same narrow field and have equal number weights
-    within each catalog. Their selection functions carry through to the output.
-    Proper motions are projected onto the tangent plane at the field centre.
+    def counts_on(self, edges):
+        # Native SynthPop is uniform in volume inside each original shell.
+        return np.array([np.diff(np.interp(edges**3, native**3, np.r_[0, counts.cumsum()]))
+                         for native, counts in self.profiles])
+
+    def stars(self, distance, components):
+        import pandas as pd
+        from synthpop.constants import COL_NAMES, REQ_ISO_PROPS
+
+        frames = []
+        for i in np.unique(components):
+            pop = self.model.populations[i]
+            ids = np.flatnonzero(components == i)
+            d = distance[ids]
+            x, y, z, _, l, b = pop.position.draw_random_point_in_slice(d, d, len(d))
+            u, v, w, vr, mul, mub, vlsr = pop.do_kinematics(d, l, b, x, y, z)
+            extra = pop.glbl_params.opt_iso_props
+            keys = set(REQ_ISO_PROPS + extra + pop.bands)
+            native = self.profiles[i][0]
+            shell = np.searchsorted(native[1:-1], d, side="right")
+            initial, age, met, mag, props, final, inside, unevolved = (
+                pop.generator.generate_star_at_location(np.column_stack((x, y, z)), keys,
+                                                        self.mass_limits[i][shell], pop.max_mass))
+            coords = np.column_stack((d, l, b))
+            inner = native[shell]
+            mags, extinction = pop.extract_magnitudes(inner, coords, mag, props, inside, unevolved)
+            mass, required, optional = pop.extract_properties(initial, props, REQ_ISO_PROPS,
+                                                              extra, inside, unevolved)
+            headers = [pop.extinction.A_or_E_type if k == "ExtinctionInMap" else k
+                       for k in COL_NAMES + extra + pop.bands]
+            frame = pop.convert_to_dataframe(
+                pop.popid, np.column_stack((initial, age, met)), mass, final, coords,
+                np.column_stack((vr, mul, mub)), np.column_stack((x, y, z)),
+                np.column_stack((u, v, w)), vlsr, extinction, required, optional, mags, headers)
+            frame["_gapmoe_pair"] = ids
+            frames.append(frame)
+        frame = pd.concat(frames, ignore_index=True)
+        band, limit, action = self.model.parms.maglim
+        if action != "keep":
+            frame = frame[frame[band] < limit]
+        processors = self.model.post_processing
+        for process in processors if isinstance(processors, list) else [processors]:
+            if len(frame):
+                frame = process(frame)
+        return frame.set_index("_gapmoe_pair", verify_integrity=True)
+
+
+class SynthPopEvents:
+    """Generate fresh lens/source stars, conditional on foreground ordering.
+
+    Supply dedicated SynthPop models with row-wise post-processing. The models
+    retain their configured native RNG. The sample RNG controls distance and
+    population proposals. Weights describe the relative event-rate distribution.
     """
 
-    def __init__(self, lenses, sources, *, l_deg, b_deg):
-        self.l_deg, self.b_deg = float(l_deg), float(b_deg)
-        if not np.isfinite(self.l_deg) or not -90 <= self.b_deg <= 90:
+    def __init__(self, lens_model, source_model, *, l_deg, b_deg, solid_angle_deg2):
+        if not np.isfinite(l_deg) or not -90 <= b_deg <= 90:
             raise ValueError("invalid Galactic field centre")
-        common = ("Dist", "mul", "mub", "pop")
-        self._lens = _catalog_columns(lenses, (*common, "Mass"))
-        self._source = _catalog_columns(sources, common)
-        if np.any(self._lens["Mass"] <= 0):
-            raise ValueError("Mass must be positive (current lens mass in solar masses)")
-        self._order = np.argsort(self._lens["Dist"], kind="stable")
-        counts = np.searchsorted(self._lens["Dist"][self._order], self._source["Dist"], side="left")
-        self._ends = np.cumsum(counts, dtype=np.int64)
-        if not self._ends.size or self._ends[-1] == 0:
-            raise ValueError("no foreground lens/source pairs")
-        self._basis = _motion_basis(l_deg, b_deg)
-
-    @staticmethod
-    def from_populations(lens_model, source_model, *, l_deg, b_deg, solid_angle_deg2):
-        """Draw fresh stars from the configured SynthPop populations for every pair."""
-        from .synthpop_direct import _PopulationEvents
-        return _PopulationEvents(lens_model, source_model, l_deg=l_deg, b_deg=b_deg,
-                                 solid_angle_deg2=solid_angle_deg2)
-
-    @classmethod
-    def from_models(cls, lens_model, source_model, *, l_deg, b_deg, solid_angle_deg2):
-        """Generate two fixed field catalogs and sample their foreground pairs."""
         if not np.isfinite(solid_angle_deg2) or solid_angle_deg2 <= 0:
             raise ValueError("solid_angle_deg2 must be positive and finite")
-        catalogs = []
-        for model in (lens_model, source_model):
-            model.init_populations()
-            stars, _ = model.process_location(l_deg, b_deg, solid_angle_deg2,
-                                               solid_angle_unit="deg^2", save_data=False)
-            catalogs.append(stars)
-        return cls(*catalogs, l_deg=l_deg, b_deg=b_deg)
+        self.l_deg, self.b_deg = l_deg, b_deg
+        self._basis = _motion_basis(l_deg, b_deg)
+        self._lens = _Field(lens_model, l_deg, b_deg, solid_angle_deg2)
+        self._source = (self._lens if lens_model is source_model else
+                        _Field(source_model, l_deg, b_deg, solid_angle_deg2))
+        self.edges = np.unique(np.concatenate([edges for field in (self._lens, self._source)
+                                               for edges, _ in field.profiles]))
+        self._lens_counts = self._lens.counts_on(self.edges)
+        self._source_counts = self._source.counts_on(self.edges)
+        lenses = self._lens_counts.sum(axis=0)
+        self._lens_cdf = lenses.cumsum()
+        self._before = np.r_[0., self._lens_cdf[:-1]]
+        self._foreground = self._before + 0.5 * lenses
+        self._source_cdf = (self._source_counts.sum(axis=0) * self._foreground).cumsum()
+        if self._source_cdf[-1] <= 0:
+            raise ValueError("no foreground lens/source pairs")
 
-    @property
-    def pair_count(self):
-        return int(self._ends[-1])
+    @classmethod
+    def from_populations(cls, lens_model, source_model, *, l_deg, b_deg, solid_angle_deg2):
+        """Construct the sampler from two dedicated SynthPop models."""
+        return cls(lens_model, source_model, l_deg=l_deg, b_deg=b_deg, solid_angle_deg2=solid_angle_deg2)
 
-    def sample(self, size, *, rng):
-        """Draw with replacement. weight is 2 theta_E |mu_hel| for u_max=1."""
-        if isinstance(size, bool) or not isinstance(size, (int, np.integer)) or size < 0:
-            raise ValueError("size must be a nonnegative integer")
-        ranks = np.random.default_rng(rng).integers(self.pair_count, size=size)
-        return self._pairs(ranks)
+    def _distances(self, size, rng):
+        s = self._source_cdf.searchsorted(rng.random(size) * self._source_cdf[-1], side="right")
+        l = self._lens_cdf.searchsorted(rng.random(size) * self._foreground[s], side="right")
+        volume = self.edges**3
 
-    def _pairs(self, ranks):
-        source = np.searchsorted(self._ends, ranks, side="right")
-        start = np.where(source == 0, 0, self._ends[source - 1])
-        lens = self._order[ranks - start]
-        mass = self._lens["Mass"][lens]
-        dl, ds = self._lens["Dist"][lens], self._source["Dist"][source]
-        mul = self._lens["mul"][lens] - self._source["mul"][source]
-        mub = self._lens["mub"][lens] - self._source["mub"][source]
-        columns = _event_columns(mass, dl, ds, mul, mub, self._basis)
-        return Table(dict(**columns,
-                          source_pop=self._source["pop"][source], lens_pop=self._lens["pop"][lens],
-                          source_index=source, lens_index=lens),
-                     meta=dict(l_deg=self.l_deg, b_deg=self.b_deg, pair_count=self.pair_count,
-                               motion_frame="heliocentric", u_max=1.0))
+        def draw(shell):
+            return np.cbrt(volume[shell] + rng.random(size) * np.diff(volume)[shell])
+
+        dl, ds = draw(l), draw(s)
+        swap = (l == s) & (dl > ds)
+        dl[swap], ds[swap] = ds[swap], dl[swap]
+        return dl, ds, l, s
+
+    @staticmethod
+    def _components(counts, shell, rng):
+        cdf = counts.cumsum(axis=0)
+        ranks = rng.random(len(shell)) * cdf[-1, shell]
+        return np.sum(cdf[:, shell] <= ranks, axis=0)
+
+    def sample_proposals(self, size, *, rng):
+        """Try size foreground pairs once. Return those passing both models' selections."""
+        if isinstance(size, bool) or not isinstance(size, (int, np.integer)) or size < 1:
+            raise ValueError("size must be a positive integer")
+        rng = np.random.default_rng(rng)
+        dl, ds, l, s = self._distances(size, rng)
+        lenses = self._lens.stars(dl, self._components(self._lens_counts, l, rng))
+        sources = self._source.stars(ds, self._components(self._source_counts, s, rng))
+        ids = lenses.index.intersection(sources.index).sort_values()
+        lens, source = lenses.loc[ids], sources.loc[ids]
+        mass = lens.Mass.to_numpy()
+        mul = (lens["mul"] - source["mul"]).to_numpy()
+        mub = (lens["mub"] - source["mub"]).to_numpy()
+        if not np.all(np.isfinite([mass, mul, mub])) or np.any(mass <= 0):
+            raise ValueError("selected stars require finite proper motions and positive current lens masses")
+        columns = _event_columns(mass, dl[ids], ds[ids], mul, mub, self._basis)
+        return Table(dict(**columns, lens_pop=lens["pop"], source_pop=source["pop"]),
+                     meta=dict(l_deg=self.l_deg, b_deg=self.b_deg, motion_frame="heliocentric",
+                               u_max=1., proposals=size))
+
+    def sample(self, size, *, rng, batch_size=4096, max_proposals=None):
+        """Return exactly size selected pairs, bounded by a proposal budget."""
+        for n in (size, batch_size, size * 100 if max_proposals is None else max_proposals):
+            if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 1:
+                raise ValueError("size, batch_size and max_proposals must be positive integers")
+        budget = size * 100 if max_proposals is None else max_proposals
+        rng = np.random.default_rng(rng)
+        rows, used, accepted = [], 0, 0
+        while accepted < size and used < budget:
+            remaining = size - accepted
+            estimate = remaining if not used else (remaining * used + max(accepted, 1) - 1) // max(accepted, 1)
+            n = min(estimate, batch_size, budget - used)
+            batch = self.sample_proposals(n, rng=rng)
+            if len(batch):
+                rows.append(batch[:remaining])
+            used += n
+            accepted += len(batch)
+        if accepted < size:
+            raise RuntimeError(f"only {accepted} selected pairs in {used} proposals")
+        result = vstack(rows, metadata_conflicts="silent")
+        result.meta["proposals"] = used
+        return result
