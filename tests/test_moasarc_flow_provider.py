@@ -107,3 +107,31 @@ def test_model_flow_backend_agrees_with_rate_included_provider():
     assert jnp.isfinite(value)
     assert float(value) == pytest.approx(float(marginalized.log_density(theta[:-1], context=context)))
     assert 0 < draw["DL"] < draw["DS"]
+
+
+def test_flow_provider_uses_joint_stellar_row_density_and_flux_measure():
+    import numpy as np
+    from gapmoe import Flow, Isochrone, MagnitudeCalibration, Model, MoasarcGalaxyProvider, ParamType
+    from gapmoe.source_selection import IsochroneSampleGrid
+
+    grid = IsochroneSampleGrid({"I": [3., 3.], "V": [4., 4.]}, np.array([1., 4.]), np.array([1., 3.]))
+    source = Isochrone.from_sample_grids({0: grid}, reference_band="I", color_bands=("V", "I"),
+                                        cmd_sigma=(.1, .2), log_radius_sigma=.05)
+    model = Model(ParamType(parallax=True, distance="sample"), l=0., b=-3., source=source, backend=Flow())
+    ds = 8.5
+    theta_star = .00465046726 / ds
+    dm = 5 * np.log10(ds * 1000.) - 5
+    magnitudes = {"I": dm + 3., "V": dm + 4.}
+    context = {"vEarth": (0., 0.)}
+    provider = MoasarcGalaxyProvider(
+        model, mode="joint_cmd", theta_star_owned=True, context=context,
+        reference_band="I", color_bands=("V", "I"),
+        calibrations={b: MagnitudeCalibration("Fs_" + b, mag) for b, mag in magnitudes.items()},
+    )
+    values = dict(t0=0., tE=30., u0=.1, rho=.002, piEN=.08, piEE=.12, DS=ds, Fs_I=1., Fs_V=1.)
+    logp, grad = jax.value_and_grad(lambda t: provider.log_density(dict(values, theta_star=t)))(theta_star)
+    direct = model.log_joint_density(jnp.asarray([values[k] for k in model.names]),
+                                     context=dict(context, thS=theta_star), magnitudes=magnitudes,
+                                     theta_star_mas=theta_star)
+    assert float(logp) == pytest.approx(float(direct) + 2 * np.log(2.5 / np.log(10.)))
+    assert jnp.isfinite(logp) and jnp.isfinite(grad)

@@ -201,6 +201,10 @@ class Model:
     def direction_samples(self) -> int:
         return self._model.direction_samples
 
+    def provider_metadata(self):
+        """Describe the coordinates, units and density ownership to sampler adapters."""
+        return self._model.provider_metadata()
+
     def prior(self, fn):
         """Add a JAX-compatible prior over physical or derived quantities."""
 
