@@ -2,6 +2,7 @@
 
 __all__ = [
     "StellarModel",
+    "IsochroneSampleGrid",
     "ThetaStarEstimate",
     "theta_star_from_cmd",
     "Flow",
@@ -29,6 +30,9 @@ def __getattr__(name):
             "Isochrone": Isochrone,
             "Model": Model,
         }[name]
+    if name == "IsochroneSampleGrid":
+        from .source_selection import IsochroneSampleGrid
+        return IsochroneSampleGrid
     if name == "ParamType":
         from .param_types import ParamType
         return ParamType

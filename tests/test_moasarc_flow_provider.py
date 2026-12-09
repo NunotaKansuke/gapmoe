@@ -111,11 +111,10 @@ def test_model_flow_backend_agrees_with_rate_included_provider():
 
 def test_flow_provider_uses_joint_stellar_row_density_and_flux_measure():
     import numpy as np
-    from gapmoe import Flow, Isochrone, MagnitudeCalibration, Model, MoasarcGalaxyProvider, ParamType
-    from gapmoe.source_selection import IsochroneSampleGrid
+    from gapmoe import Flow, IsochroneSampleGrid, MagnitudeCalibration, Model, ParamType, StellarModel
 
     grid = IsochroneSampleGrid({"I": [3., 3.], "V": [4., 4.]}, np.array([1., 4.]), np.array([1., 3.]))
-    source = Isochrone.from_sample_grids({0: grid}, reference_band="I", color_bands=("V", "I"),
+    source = StellarModel.population({0: grid}, bands=("V", "I"),
                                         cmd_sigma=(.1, .2), log_radius_sigma=.05)
     model = Model(ParamType(parallax=True, distance="sample"), l=0., b=-3., source=source, backend=Flow())
     ds = 8.5
@@ -123,11 +122,12 @@ def test_flow_provider_uses_joint_stellar_row_density_and_flux_measure():
     dm = 5 * np.log10(ds * 1000.) - 5
     magnitudes = {"I": dm + 3., "V": dm + 4.}
     context = {"vEarth": (0., 0.)}
-    provider = MoasarcGalaxyProvider(
-        model, mode="joint_cmd", theta_star_owned=True, context=context,
-        reference_band="I", color_bands=("V", "I"),
+    provider = model.moasarc_prior(
+        context=context,
         calibrations={b: MagnitudeCalibration("Fs_" + b, mag) for b, mag in magnitudes.items()},
     )
+    assert provider.metadata()["theta_star_owned"]
+    assert provider.metadata()["calibration"]["reference_band"] == "I"
     values = dict(t0=0., tE=30., u0=.1, rho=.002, piEN=.08, piEE=.12, DS=ds, Fs_I=1., Fs_V=1.)
     logp, grad = jax.value_and_grad(lambda t: provider.log_density(dict(values, theta_star=t)))(theta_star)
     direct = model.log_joint_density(jnp.asarray([values[k] for k in model.names]),
@@ -135,3 +135,40 @@ def test_flow_provider_uses_joint_stellar_row_density_and_flux_measure():
                                      theta_star_mas=theta_star)
     assert float(logp) == pytest.approx(float(direct) + 2 * np.log(2.5 / np.log(10.)))
     assert jnp.isfinite(logp) and jnp.isfinite(grad)
+
+
+def test_stellar_provider_registers_with_moasarc_gaussian_likelihood():
+    import numpy as np
+    moasarc = pytest.importorskip("moasarc")
+    from gapmoe import Flow, IsochroneSampleGrid, MagnitudeCalibration, Model, ParamType, StellarModel
+
+    grid = IsochroneSampleGrid({"V": [4.], "I": [3.]}, np.ones(1), np.ones(1))
+    stars = StellarModel.population({0: grid}, bands=("V", "I"), cmd_sigma=(.2, .1),
+                                    log_radius_sigma=.1)
+    galaxy = Model(ParamType(parallax=True, distance="sample"), l=0., b=-3.,
+                   source=stars, backend=Flow())
+    calibrations = {band: MagnitudeCalibration("Fs_survey" + band, 20.) for band in ("V", "I")}
+    provider = galaxy.moasarc_prior(calibrations=calibrations, context={"vEarth": (0., 0.)})
+    event = moasarc.Event("two-band")
+    for dataset in ("surveyV", "surveyI"):
+        event.add(moasarc.LightCurveData(np.array([0., 1.]), np.ones(2), np.ones(2), name=dataset))
+    fit = moasarc.BayesModel(event=event, engine="vbm", microlensing=moasarc.MicrolensModel())
+    conflict = moasarc.BayesModel(event=event, engine="vbm", microlensing=moasarc.MicrolensModel())
+    conflict.photometry(reference="surveyI")
+    conflict.prior("Fs_surveyV", moasarc.LogNormal(1., .2))
+    before = tuple(conflict.param_names)
+    with pytest.raises(ValueError, match="undeclared source fluxes"):
+        conflict.galactic_prior(provider, source_from_provider=True)
+    assert tuple(conflict.param_names) == before
+
+    fit.photometry(reference="surveyI")
+    fit.galactic_prior(provider, source_from_provider=True)
+    for name, value in dict(t0=0., tE=30., u0=.1, rho=.002, s=1., q=.1, alpha=.2,
+                            DS=8.5, piEN=.08, piEE=.12).items():
+        fit.fixed(name, value)
+    for dataset in ("surveyV", "surveyI"):
+        fit.prior("Fb_" + dataset, moasarc.Normal(0., 1.))
+        fit.fixed("log_k_" + dataset, 0.)
+    fit.likelihood("gaussian")
+    terms = fit.compile(jit=False).metadata()["terms"]
+    assert "galactic_prior" in terms and "theta_star_relation" not in terms

@@ -211,6 +211,32 @@ class StellarModel:
     """
 
     @staticmethod
+    def population(samples_by_component, *, bands, cmd_sigma, log_radius_sigma,
+                   reference_band=None, magnitude_range=None, color_range=None):
+        """Build the source for a Galactic Model from component-resolved stellar rows.
+
+        bands gives (blue, red). The reference magnitude defaults to the red band.
+        cmd_sigma gives intrinsic widths in reference magnitude and blue minus red.
+        log_radius_sigma is the intrinsic width in natural log stellar radius.
+        """
+        from .priors.high_level import IsochroneModel
+
+        if isinstance(bands, str):
+            raise ValueError("bands must be a pair of distinct band names (blue, red)")
+        bands = tuple(bands)
+        if (len(bands) != 2 or not all(isinstance(b, str) and b for b in bands)
+                or bands[0] == bands[1]):
+            raise ValueError("bands must be a pair of distinct band names (blue, red)")
+        reference = bands[1] if reference_band is None else reference_band
+        if reference not in bands:
+            raise ValueError("reference_band must be one of the two bands")
+        return IsochroneModel.from_sample_grids(
+            samples_by_component, reference_band=reference, color_bands=bands,
+            cmd_sigma=cmd_sigma, log_radius_sigma=log_radius_sigma,
+            magnitude_range=magnitude_range, color_range=color_range,
+        )
+
+    @staticmethod
     def isochrone(source_photometry=None, *, absolute_magnitudes, radius_rsun,
                   weights, magnitude_covariance, bands=None):
         """Build a conditional angular-radius model from stellar grid rows.

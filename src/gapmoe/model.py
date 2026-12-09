@@ -201,6 +201,23 @@ class Model:
     def direction_samples(self) -> int:
         return self._model.direction_samples
 
+    def moasarc_prior(self, *, calibrations, context=None):
+        """Joint source-flux and angular-radius prior for BayesModel.galactic_prior.
+
+        Uses the source's CMD coordinates and a density in log theta_star (mas).
+        For a separate radius relation or conditional photometry, construct
+        MoasarcGalaxyProvider explicitly.
+        """
+        from .moasarc_provider import MoasarcGalaxyProvider
+
+        if not self.source.has_radius_model:
+            raise ValueError("the joint stellar prior requires source radius information")
+        return MoasarcGalaxyProvider(
+            self, mode="joint_cmd", calibrations=calibrations,
+            reference_band=self.source.reference_band, color_bands=self.source.color_bands,
+            theta_star_owned=True, context=context,
+        )
+
     def provider_metadata(self):
         """Describe the coordinates, units and density ownership to sampler adapters."""
         return self._model.provider_metadata()
