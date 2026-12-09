@@ -152,7 +152,7 @@ class Model:
         direction_samples: int = 32,
         seed: int = 0,
     ) -> None:
-        if source.table is None:
+        if source.table is None and source.row_prior is None:
             source = source.build(
                 reference_edges=_default_reference_edges(),
                 color_edges=_default_color_edges(),

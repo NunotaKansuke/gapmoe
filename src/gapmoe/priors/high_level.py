@@ -22,6 +22,7 @@ from gapmoe.source_selection import (
 )
 from gapmoe.pre_runner import PreRunResult, PreRunner
 from .source import EventPrior5D, SourceCmdPrior
+from .stellar_rows import StellarRowPrior
 
 
 Context = Mapping[str, Any] | None
@@ -46,7 +47,29 @@ class IsochroneModel:
     log_cubic_floor_relative: float = 1.0e-12
     log_cubic_padding_cells: int = 3
 
+    row_prior: StellarRowPrior | None = None
+
+    @classmethod
+    def from_sample_grids(cls, samples, *, reference_band, color_bands, cmd_sigma,
+                          log_radius_sigma, magnitude_range=None, color_range=None):
+        """Use the same population rows for apparent photometry and angular radius.
+
+        cmd_sigma specifies independent intrinsic widths in (reference magnitude,
+        blue minus red). log_radius_sigma is the intrinsic width in natural log R.
+        """
+        coordinates = CmdCoordinates(reference_band, *color_bands)
+        rows = StellarRowPrior(samples, coordinates, cmd_sigma=cmd_sigma, log_radius_sigma=log_radius_sigma)
+        return cls(reference_band, color_bands, magnitude_range, color_range, row_prior=rows)
+
+    @property
+    def has_radius_model(self):
+        return self.row_prior is not None or (
+            self.table is not None and self.table.log_radius_moment_by_component is not None
+        )
+
     def __post_init__(self) -> None:
+        if self.row_prior is not None and (self.table is not None or self.row_prior.coordinates != self.coordinates):
+            raise ValueError("row prior must match the CMD coordinates and be the only source representation")
         if len(self.color_bands) != 2:
             raise ValueError("color_bands must be a (blue_band, red_band) pair")
         for name, bounds in (("magnitude_range", self.magnitude_range), ("color_range", self.color_range)):
@@ -177,7 +200,7 @@ class GalaxyModel:
         }
 
     def __post_init__(self) -> None:
-        if self.isochrone.table is None:
+        if self.isochrone.table is None and self.isochrone.row_prior is None:
             raise ValueError("isochrone must be built before constructing GalaxyModel")
 
         extinction = {
@@ -194,7 +217,7 @@ class GalaxyModel:
         runtime_dust = ExponentialDustModel.from_exponential(dust, self.isochrone.coordinates)
         source_prior = SourceCmdPrior(
             density=self.density,
-            cmd_prior=self.isochrone.table.evaluator(
+            cmd_prior=self.isochrone.row_prior or self.isochrone.table.evaluator(
                 interpolation=self.isochrone.cmd_interpolation,
                 log_cubic_floor_relative=self.isochrone.log_cubic_floor_relative,
                 log_cubic_padding_cells=self.isochrone.log_cubic_padding_cells,
@@ -205,11 +228,15 @@ class GalaxyModel:
 
         selected_density = self.density
         if self.isochrone.selection is not None:
-            evidence = self.isochrone.table.evidence_for_selection(
-                self.isochrone.selection,
-                np.asarray(self.density.distance.distance_pc),
-                offset_provider=dust,
-            )
+            distances = np.asarray(self.density.distance.distance_pc)
+            if self.isochrone.row_prior is None:
+                evidence = self.isochrone.table.evidence_for_selection(
+                    self.isochrone.selection, distances, offset_provider=dust,
+                )
+            else:
+                evidence = self.isochrone.row_prior.selection_evidence(
+                    distances, dust, self.isochrone.magnitude_range, self.isochrone.color_range,
+                )
             selected_density = self.density.with_source_evidence(evidence)
         selected = EventPrior5D(selected_density, source_prior, include_event_rate=self.include_event_rate)
 
@@ -269,7 +296,7 @@ class GalaxyModel:
     def source_radius(self, *, ds: Any, magnitudes: Mapping[str, Any], context: Context = None):
         """Return a source-population radius summary in solar radii."""
 
-        if self.isochrone.table is None or self.isochrone.table.log_radius_moment_by_component is None:
+        if not self.isochrone.has_radius_model:
             raise RuntimeError("isochrone table has no radius moments; rebuild it with the current gapmoe version")
         reference_magnitude, color = self.isochrone.values_from_magnitudes(magnitudes)
         return self._conditional_prior.source_prior.source_radius_at_distance(
@@ -286,7 +313,7 @@ class GalaxyModel:
     ):
         """Return ``log p(log thetaS | DS, apparent magnitudes)``."""
 
-        if self.isochrone.table.log_radius_moment_by_component is None:
+        if not self.isochrone.has_radius_model:
             raise RuntimeError(
                 "isochrone table has no radius moments; rebuild it with the current gapmoe version"
             )
@@ -309,7 +336,7 @@ class GalaxyModel:
     ):
         """Return a DS-marginalized proposal for ``log(thetaS/mas)``."""
 
-        if self.isochrone.table.log_radius_moment_by_component is None:
+        if not self.isochrone.has_radius_model:
             raise RuntimeError(
                 "isochrone table has no radius moments; rebuild it with the current gapmoe version"
             )

@@ -27,6 +27,7 @@ dependencies = [
   "genulens>=2.0.0a3",
   "jax",
   "numpy",
+  "scipy>=1.10",
 ]
 
 [project.optional-dependencies]
