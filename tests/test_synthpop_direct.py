@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gapmoe import SynthPopDirectEvents, SynthPopEvents
+from gapmoe import SynthPopEvents
 from gapmoe.synthpop_direct import _Field
 
 
@@ -13,7 +13,7 @@ def test_shell_and_population_probabilities(monkeypatch):
     lens = [(np.array([0, 2]), np.array([8.])), (np.arange(3), np.array([3., 0.]))]
     source = [(np.arange(3), np.array([2., 5.]))]
     monkeypatch.setattr(_Field, "__init__", lambda self, model, *loc: setattr(self, "profiles", model))
-    sampler = SynthPopDirectEvents(lens, source, l_deg=1, b_deg=-2, solid_angle_deg2=.01)
+    sampler = SynthPopEvents.from_populations(lens, source, l_deg=1, b_deg=-2, solid_angle_deg2=.01)
     rng = np.random.default_rng(400)
     dl, ds, l, s = sampler._distances(100_000, rng)
     assert np.all((0 < dl) & (dl < ds) & (ds < 2))
@@ -51,7 +51,7 @@ def test_native_bulge_against_independent_catalogs(tmp_path, monkeypatch):
     lens, source = model(123), model(234)
     lens.post_processing = lambda df: df[df.Mass > .084].iloc[::-1]
     source.post_processing = lambda df: df[df.Dist < 10]
-    direct = SynthPopDirectEvents(lens, source, **loc).sample(16000, rng=1234)
+    direct = SynthPopEvents.from_populations(lens, source, **loc).sample(16000, rng=1234)
     assert direct.meta["proposals"] > len(direct)
     assert np.all((direct["ML"] > .084) & (direct["DS"] < 10))
     assert len(np.unique(direct["ML"])) == len(direct)

@@ -89,7 +89,7 @@ class _Field:
         return frame.set_index("_gapmoe_pair", verify_integrity=True)
 
 
-class SynthPopDirectEvents:
+class _PopulationEvents:
     """Generate fresh lens/source stars, conditional on foreground ordering.
 
     Supply dedicated SynthPop models with row-wise post-processing. The models

@@ -66,9 +66,16 @@ class SynthPopEvents:
             raise ValueError("no foreground lens/source pairs")
         self._basis = _motion_basis(l_deg, b_deg)
 
+    @staticmethod
+    def from_populations(lens_model, source_model, *, l_deg, b_deg, solid_angle_deg2):
+        """Draw fresh stars from the configured SynthPop populations for every pair."""
+        from .synthpop_direct import _PopulationEvents
+        return _PopulationEvents(lens_model, source_model, l_deg=l_deg, b_deg=b_deg,
+                                 solid_angle_deg2=solid_angle_deg2)
+
     @classmethod
     def from_models(cls, lens_model, source_model, *, l_deg, b_deg, solid_angle_deg2):
-        """Generate two fields with configured SynthPop instances (their RNG controls star generation)."""
+        """Generate two fixed field catalogs and sample their foreground pairs."""
         if not np.isfinite(solid_angle_deg2) or solid_angle_deg2 <= 0:
             raise ValueError("solid_angle_deg2 must be positive and finite")
         catalogs = []
