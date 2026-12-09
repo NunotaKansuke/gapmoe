@@ -61,7 +61,7 @@ def _robust_log_slope(x, log_y, mask):
 def smooth_positive_interp(value, x, column):
     """Strictly-positive, kink-reduced interpolation of one grid column.
 
-    Interior samples are interpolated linearly *in log space* (so a
+    Interior samples are interpolated with monotone cubic Hermite polynomials in log space (so a
     near-degenerate column no longer produces the exploding ``d/dx log`` that a
     linear interpolation of the raw counts gives).  Outside the positive
     support the column decays as ``exp(-rate * distance)`` with a robust,
@@ -204,8 +204,24 @@ class FlowSourceDistanceGrid:
             source_by_component=np.asarray(self.source_by_component),
         )
 
-    def at(self, l_deg: float, b_deg: float) -> FlowSourceDensity:
+    def at(self, l_deg: float, b_deg: float, *, smoothing_pc: float = 0.0) -> FlowSourceDensity:
+        """Sightline source measure at ``(l, b)``.
+
+        ``smoothing_pc > 0`` convolves every component column with a Gaussian
+        of that width in distance (normalised within the tabulated range)
+        before interpolation.  The released columns are Monte-Carlo
+        histograms whose bin-to-bin noise, passed through the log-space
+        interpolant, puts a large high-frequency curvature on ``d log p / d
+        DS`` that limits HMC step sizes; a width of a few bins removes it.
+        """
         values = self._interpolate_sightline(l_deg, b_deg)
+        if not np.isfinite(smoothing_pc) or smoothing_pc < 0.0:
+            raise ValueError("smoothing_pc must be non-negative")
+        if smoothing_pc > 0.0:
+            x = np.asarray(self.distance_pc, dtype=float)
+            kernel = np.exp(-0.5 * ((x[:, None] - x[None, :]) / smoothing_pc) ** 2)
+            kernel /= kernel.sum(axis=1, keepdims=True)
+            values = jnp.asarray(kernel @ np.asarray(values, dtype=float))
         source_norm = float(jnp.trapezoid(jnp.sum(values, axis=1), self.distance_pc / 1000.0))
         return FlowSourceDensity(
             distance=FlowSourceDistance(

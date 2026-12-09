@@ -13,13 +13,42 @@ from .pre_runner import PreRunResult
 
 
 @dataclass(frozen=True)
+class Flow:
+    """Bundled rate-weighted Flow for explicitly sampled physical distances."""
+
+    release: str = "rate-included-v1"
+    flow_relu_beta: float = 0.0
+    source_smoothing_pc: float = 0.0
+
+    def build(self, *, source, l, b, extinction, dm_rc, dust_scale_height_pc,
+              include_event_rate, remnant, binary):
+        from .flow_releases import get_flow_release
+        from .moasarc_physical import load_gapmoe_flow_density
+
+        release = get_flow_release(self.release)
+        release.validate_model_options(remnant=remnant, binary=binary)
+        if not (release.event_rate_included and include_event_rate):
+            raise ValueError("Flow requires a rate-included release and include_event_rate=True")
+        provider = load_gapmoe_flow_density(
+            l, b, release=self.release, flow_relu_beta=self.flow_relu_beta,
+            source_smoothing_pc=self.source_smoothing_pc,
+        )
+        return GalaxyModel(
+            density=provider.density, isochrone=source, l_deg=l, b_deg=b,
+            extinction_at_rc=extinction, dm_rc=dm_rc,
+            dust_scale_height_pc=dust_scale_height_pc, include_event_rate=True,
+        )
+
+
+@dataclass(frozen=True)
 class Histogram:
     """A precomputed event-local histogram backend."""
 
     pre_run: PreRunResult
+    murel_interpolation: str = "nearest"
 
     @classmethod
-    def open(cls, directory: str | Path) -> "Histogram":
+    def open(cls, directory: str | Path, *, murel_interpolation: str = "nearest") -> "Histogram":
         directory = Path(directory).expanduser().resolve()
         manifest = json.loads((directory / "manifest.json").read_text())
         paths = {
@@ -51,7 +80,8 @@ class Histogram:
                     _artifact_path(directory, cmd_path) if cmd_path else None
                 ),
                 commands=manifest.get("commands", {}),
-            )
+            ),
+            murel_interpolation=murel_interpolation,
         )
 
     def build(
@@ -87,6 +117,7 @@ class Histogram:
             )
         return GalaxyModel.from_pre_run(
             self.pre_run,
+            murel_interpolation=self.murel_interpolation,
             isochrone=source,
             extinction_at_rc=extinction,
             dm_rc=dm_rc,
@@ -111,7 +142,7 @@ class Model:
         b: float,
         source: Isochrone,
         extinction: Mapping[str, float] | None = None,
-        backend: Histogram,
+        backend: Histogram | Flow,
         dm_rc: float | None = None,
         dust_scale_height_pc: float = 164.0,
         include_event_rate: bool = True,
@@ -339,4 +370,4 @@ def _validate_prepared_model_option(
         )
 
 
-__all__ = ["Histogram", "Isochrone", "Model"]
+__all__ = ["Flow", "Histogram", "Isochrone", "Model"]

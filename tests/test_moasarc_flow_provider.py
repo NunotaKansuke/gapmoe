@@ -17,6 +17,10 @@ def test_bundled_flow_provider_is_finite_and_differentiable():
         lambda dl: provider.log_density(dict(VALUES, DL=dl))
     )(6.0)
     assert jnp.isfinite(value) and jnp.isfinite(gradient)
+    step = 1.e-4
+    upper = provider.log_density(dict(VALUES, DL=6.0 + step))
+    lower = provider.log_density(dict(VALUES, DL=6.0 - step))
+    assert float(gradient) == pytest.approx(float((upper - lower) / (2 * step)), rel=1.e-3, abs=1.e-5)
 
 
 def test_relu_smoothing_keeps_density_close():
@@ -28,3 +32,50 @@ def test_relu_smoothing_keeps_density_close():
 def test_sightline_outside_release_is_rejected():
     with pytest.raises(ValueError, match="outside Flow release"):
         load_gapmoe_flow_density(30.0, -3.0)
+
+
+def test_source_smoothing_removes_histogram_noise_and_keeps_scale():
+    import numpy as np
+
+    def column(provider):
+        distance = provider.density.distance
+        return np.asarray(distance.distance_pc), np.asarray(distance.source_by_component).sum(axis=1)
+
+    x, raw = column(load_gapmoe_flow_density(0.0, -3.0))
+    _, smooth = column(load_gapmoe_flow_density(0.0, -3.0, source_smoothing_pc=200.0))
+    inside = (x > 3000.0) & (x < 12000.0)
+    rough = lambda c: np.std(np.diff(np.log(c[inside]), 2))
+    assert rough(smooth) < 0.5 * rough(raw)
+    assert np.all(smooth >= 0.0)
+    assert abs(np.trapezoid(smooth, x) / np.trapezoid(raw, x) - 1.0) < 0.05
+    smoothed = load_gapmoe_flow_density(0.0, -3.0, source_smoothing_pc=200.0)
+    value, gradient = jax.value_and_grad(
+        lambda ds: smoothed.log_density(dict(VALUES, DS=ds))
+    )(8.5)
+    assert jnp.isfinite(value) and jnp.isfinite(gradient)
+
+
+def test_negative_source_smoothing_is_rejected():
+    with pytest.raises(ValueError, match="non-negative"):
+        load_gapmoe_flow_density(0.0, -3.0, source_smoothing_pc=-1.0)
+
+def test_model_flow_backend_agrees_with_rate_included_provider():
+    import numpy as np
+    from gapmoe import Flow, Isochrone, Model, ParamType
+    from gapmoe.source_selection import CmdCoordinates, CmdPriorTable
+
+    table = CmdPriorTable(
+        coordinates=CmdCoordinates("Imag", "Vmag", "Imag"),
+        reference_edges=np.arange(4.), color_edges=np.arange(4.),
+        density_by_component=np.ones((11, 3, 3)),
+    )
+    model = Model(
+        ParamType(parallax=True, distance="sample"), l=0., b=-3.,
+        source=Isochrone("Imag", ("Vmag", "Imag"), table=table), backend=Flow(),
+    )
+    provider = load_gapmoe_flow_density(0., -3.)
+    point = tuple(VALUES[name] for name in provider.names)
+    assert float(model.physical.log_density(point)) == pytest.approx(float(provider.log_density(VALUES)))
+    theta = jnp.array([8000., 30., 0.1, 0.002, 0.08, 0.12, 8.5])
+    context = {"thS": 0.001, "vEarth": (0., 0.)}
+    assert jnp.isfinite(model.log_density(theta, context=context))

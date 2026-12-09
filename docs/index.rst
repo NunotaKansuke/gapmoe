@@ -1,11 +1,9 @@
 gapmoe
 ======
 
-Galactic microlensing priors built from event-local ``genulens pre_gapmoe``
-histogram products.
-
-The stable package uses the histogram backend. Flow development is deliberately
-kept outside this published API.
+Build Galactic microlensing priors from event-local Genulens histograms
+or the bundled rate-weighted Flow. Both backends accept sampled-distance
+fits through :class:`gapmoe.Model`. Install the flow extra to use :class:`gapmoe.Flow`.
 
 .. toctree::
    :maxdepth: 2

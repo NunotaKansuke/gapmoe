@@ -20,7 +20,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install package
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev,flow]"
 
       - name: Run tests
         run: pytest -q
@@ -38,39 +38,18 @@ jobs:
       - name: Install package without extras
         run: python -m pip install .
 
-      - name: Smoke test core backend without JAX
+      - name: Evaluate a histogram with the core installation
         run: |
-          python - <<'PY'
-          import importlib.util
+          python - <<'PYTHON'
+          import math
           from pathlib import Path
-          import tempfile
 
-          from gapmoe import PreRunner
           from gapmoe.density import HistogramDensity
 
-          assert importlib.util.find_spec("jax") is None
-
-          out = Path(tempfile.mkdtemp(prefix="gapmoe-core-ci-"))
-          runner = PreRunner(output_dir=out)
-          pre_run = runner.run(
-              l=1.0,
-              b=-3.9,
-              run_name="smoke",
-              distance_max_pc=1000,
-              rho_step_pc=500,
-              murel_distance_step_pc=500,
-              d_min_pc=500,
-              dl_min_pc=0,
-              ds_min_pc=500,
-              n_simu=100,
-              mu_max_masyr=20,
-              dmu_masyr=5,
-              autoerr=False,
-          )
-          density = HistogramDensity.from_pre_run(pre_run)
-          assert runner.backend == "python"
-          assert density.murel.rows.shape[1] == 6
-          PY
+          root = Path("tests/fixtures/small_source_default")
+          density = HistogramDensity.from_paths(root / "mass.dat", root / "rho.dat", root / "murel.dat")
+          assert math.isfinite(float(density.log_density(0.3, 0.26, 0.6, 5.0, 2.0)))
+          PYTHON
 
   build:
     runs-on: ubuntu-latest

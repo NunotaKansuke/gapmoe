@@ -203,6 +203,7 @@ def load_gapmoe_flow_density(
     release: str = "rate-included-v1",
     package: str | Path | None = None,
     flow_relu_beta: float = 0.0,
+    source_smoothing_pc: float = 0.0,
 ):
     """Load the bundled (or ``package``-directory) rate-included Flow at (l, b).
 
@@ -210,10 +211,13 @@ def load_gapmoe_flow_density(
     disabled (Equinox cannot load float32 weights into a float64 template)
     and x64 is restored afterwards, so the returned density is evaluated in
     whatever precision the caller runs.  ``flow_relu_beta > 0`` smooths the
-    trained ReLU with a softplus of that sharpness.
+    trained ReLU with a softplus of that sharpness.  ``source_smoothing_pc``
+    Gaussian-smooths the tabulated source-distance columns (see
+    :meth:`FlowSourceDistanceGrid.at`).
     """
 
     import jax
+    from math import isfinite
 
     from gapmoe.density.flow_backend import EventKernelFlow, FlowDensity
     from gapmoe.flow_package import FlowPackage
@@ -230,13 +234,18 @@ def load_gapmoe_flow_density(
         raise ValueError(
             f"sightline (l, b)=({l_deg}, {b_deg}) is outside Flow release {manifest.release!r}"
         )
-    source = FlowSourceDistanceGrid.load_npz(flow_package.source_distance_grid_path).at(l_deg, b_deg)
-    x64 = bool(jax.config.jax_enable_x64)
-    jax.config.update("jax_enable_x64", False)
-    try:
+    source = FlowSourceDistanceGrid.load_npz(flow_package.source_distance_grid_path).at(
+        l_deg, b_deg, smoothing_pc=source_smoothing_pc
+    )
+    if not isfinite(flow_relu_beta) or flow_relu_beta < 0:
+        raise ValueError("flow_relu_beta must be finite and non-negative")
+    # JAX moved this context manager out of experimental in newer versions.
+    if hasattr(jax, "enable_x64"):
+        precision_context = jax.enable_x64
+    else:
+        from jax.experimental import enable_x64 as precision_context
+    with precision_context(False):
         kernel = EventKernelFlow.load(flow_package.event_kernel_path)
-    finally:
-        jax.config.update("jax_enable_x64", x64)
     if flow_relu_beta > 0.0:
         kernel = kernel.with_smooth_relu(flow_relu_beta)
     density = FlowDensity(
