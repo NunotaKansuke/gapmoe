@@ -6,7 +6,6 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.special import ndtr
 
-from gapmoe.density.histogram_tables import COMPONENT_NAMES
 from gapmoe.source_selection import SourceEvidenceGrid
 
 
@@ -14,6 +13,9 @@ class StellarRowPrior:
     """Gaussian kernels in (reference mag, colour, ln R), conditional on component."""
 
     def __init__(self, samples, coordinates, *, cmd_sigma, log_radius_sigma):
+        from gapmoe.density.histogram_tables import COMPONENT_NAMES
+
+        self.n_components = len(COMPONENT_NAMES)
         self.coordinates = coordinates
         self.cmd_sigma = np.asarray(cmd_sigma, dtype=float)
         self.log_radius_sigma = float(log_radius_sigma)
@@ -24,7 +26,7 @@ class StellarRowPrior:
             raise ValueError("at least one component grid is required")
         rows = []
         for index, grid in sorted(samples.items()):
-            if not isinstance(index, (int, np.integer)) or not 0 <= index < len(COMPONENT_NAMES):
+            if not isinstance(index, (int, np.integer)) or not 0 <= index < self.n_components:
                 raise ValueError("unknown Galactic source component")
             mag, colour = coordinates.absolute_values(grid.absolute_magnitudes)
             weight = np.asarray(grid.weights, dtype=float)
@@ -41,13 +43,13 @@ class StellarRowPrior:
         self.reference, self.colour, self.log_radius, self.weight = data[:, 1:].T
 
     def _weights(self, reference, colour, offsets):
-        offsets = jnp.broadcast_to(offsets, (len(COMPONENT_NAMES), 3))[self.component]
+        offsets = jnp.broadcast_to(offsets, (self.n_components, 3))[self.component]
         x = (reference - offsets[:, 0] - self.reference) / self.cmd_sigma[0]
         y = (colour - offsets[:, 1] + offsets[:, 2] - self.colour) / self.cmd_sigma[1]
         return self.weight * jnp.exp(-0.5 * (x*x + y*y)) / (2 * np.pi * self.cmd_sigma.prod())
 
     def _sum(self, values):
-        return jnp.zeros(len(COMPONENT_NAMES), dtype=values.dtype).at[self.component].add(values)
+        return jnp.zeros(self.n_components, dtype=values.dtype).at[self.component].add(values)
 
     def density_all_components(self, reference, colour, offsets):
         return self._sum(self._weights(reference, colour, offsets))

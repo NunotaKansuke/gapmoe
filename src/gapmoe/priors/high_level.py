@@ -123,6 +123,8 @@ class IsochroneModel:
     ) -> "IsochroneModel":
         """Build the intrinsic CMD table once from the isochrone population."""
 
+        if self.row_prior is not None:
+            return self
         source_model = source_model or GenulensSourceModel()
         if not source_model.bands and source_model.isochrone_table_path is None:
             source_model = replace(source_model, bands=self.coordinates.bands)
