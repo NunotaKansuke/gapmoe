@@ -45,7 +45,9 @@ class _Field:
             mean = pop.imf.average_mass(min_mass=pop.min_mass, max_mass=pop.max_mass)
             correction = pop.get_mass_loss_for_option(pop.lost_mass_option)
             counts, _ = pop.get_n_star_expected(edges, mean, correction)
-            counts = np.asarray(counts) / pop.scale_factor
+            # Use physical counts for component and foreground-pair probabilities.
+            # SynthPop applies scale_factor when thinning an output catalogue.
+            counts = np.asarray(counts, dtype=float).copy()
             floor = np.full(len(counts), float(pop.min_mass))
             band, limit, _ = model.parms.maglim
             if (pop.skip_lowmass_stars and model.parms.obsmag and limit <= 50

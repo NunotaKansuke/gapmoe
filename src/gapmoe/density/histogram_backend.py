@@ -52,6 +52,7 @@ class DistanceDensityTable:
     lens_density_total: jnp.ndarray
     lens_cumulative_integral: jnp.ndarray
     source_norm: float
+    foreground_norm: float | None = None
 
     @classmethod
     def from_tables(cls, density: HistogramTables) -> "DistanceDensityTable":
@@ -64,6 +65,7 @@ class DistanceDensityTable:
             lens_density_total=jnp.asarray(density.distance.lens_density_total),
             lens_cumulative_integral=jnp.asarray(density.distance.lens_cumulative_integral),
             source_norm=float(density.distance.source_norm),
+            foreground_norm=density.distance.foreground_norm,
         )
 
     def source_pdf(self, ds_kpc: float) -> jnp.ndarray:
@@ -71,9 +73,14 @@ class DistanceDensityTable:
         return jnp.where((ds_kpc > 0.0) & (self.source_norm > 0.0), 1000.0 * val / self.source_norm, 0.0)
 
     def lens_pdf_given_source(self, dl_kpc: float, ds_kpc: float) -> jnp.ndarray:
-        norm = self._lens_integral_until(ds_kpc)
+        norm = self.lens_normalization(ds_kpc)
         val = _interp_positive_tail(dl_kpc * 1000.0, self.distance_pc, self.lens_density_total, lower=0.0)
         return jnp.where((dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (norm > 0.0), 1000.0 * val / norm, 0.0)
+
+    def lens_normalization(self, ds_kpc):
+        if self.foreground_norm is not None:
+            return jnp.asarray(self.foreground_norm)
+        return self._lens_integral_until(ds_kpc)
 
     def _lens_integral_until(self, ds_kpc: float) -> jnp.ndarray:
         ds_pc = ds_kpc * 1000.0
@@ -957,6 +964,7 @@ class HistogramDensity:
             lens_density_total=self.distance.lens_density_total,
             lens_cumulative_integral=self.distance.lens_cumulative_integral,
             source_norm=source_norm,
+            foreground_norm=self.distance.foreground_norm,
         )
         return HistogramDensity(
             mass=self.mass,
@@ -1126,7 +1134,7 @@ class HistogramDensity:
         one_d_weights = _trapz_weights_jax(distances)
         dl_weights, ds_weights = jnp.meshgrid(one_d_weights, one_d_weights, indexing="ij")
         p_ds = vmap(self.distance.source_pdf)(distances)
-        lens_norm = vmap(self.distance._lens_integral_until)(distances)
+        lens_norm = vmap(self.distance.lens_normalization)(distances)
         lens_pdf = jnp.where(
             lens_norm[None, :] > 0.0,
             self.distance.lens_density_total[:, None] / lens_norm[None, :],

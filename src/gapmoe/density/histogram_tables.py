@@ -81,6 +81,7 @@ class DistanceDensityTable:
     lens_density_total: np.ndarray
     lens_cumulative_integral: np.ndarray
     source_norm: float
+    foreground_norm: float | None = None
 
     @classmethod
     def from_file(cls, path: str | Path) -> "DistanceDensityTable":
@@ -99,7 +100,13 @@ class DistanceDensityTable:
         # gammaDs weighting. Read it as a source base only when the producer
         # explicitly identifies it as source number density times D_S^2.
         with Path(path).open() as stream:
-            explicit_source = stream.readline().strip() == "# GAPMOE source_base=rhoD_S"
+            headers = []
+            for line in stream:
+                if not line.startswith("#"):
+                    break
+                headers.append(line.strip())
+        explicit_source = "# GAPMOE source_base=rhoD_S" in headers
+        joint = "# GAPMOE foreground=joint" in headers
         if explicit_source:
             if data.shape[1] != 37:
                 raise ValueError("explicit source base requires eleven rhoD_S columns and total")
@@ -119,6 +126,7 @@ class DistanceDensityTable:
             lens_density_total=lens_density_total,
             lens_cumulative_integral=_cumulative_trapezoid(distance_pc, lens_density_total),
             source_norm=_integral_with_tails(distance_pc, source_density, lower=0.0),
+            foreground_norm=_integral_with_tails(distance_pc, lens_density_total, lower=0.0) if joint else None,
         )
 
     def with_source_evidence(self, evidence: SourceEvidenceGrid) -> "DistanceDensityTable":
@@ -136,6 +144,7 @@ class DistanceDensityTable:
             lens_density_total=self.lens_density_total,
             lens_cumulative_integral=self.lens_cumulative_integral,
             source_norm=selected.source_norm,
+            foreground_norm=self.foreground_norm,
         )
 
     def source_pdf(self, ds_kpc: float) -> float:
@@ -156,7 +165,7 @@ class DistanceDensityTable:
     def lens_pdf_given_source(self, dl_kpc: float, ds_kpc: float) -> float:
         if dl_kpc <= 0.0 or ds_kpc <= dl_kpc:
             return 0.0
-        norm = self._lens_integral_until(ds_kpc)
+        norm = self.lens_normalization(ds_kpc)
         if norm <= 0.0:
             return 0.0
         val = _interp_positive_tail(dl_kpc * 1000.0, self.distance_pc, self.lens_density_total, lower=0.0)
@@ -164,12 +173,17 @@ class DistanceDensityTable:
 
     def lens_pdf_given_source_array(self, dl_kpc: np.ndarray, ds_kpc: np.ndarray) -> np.ndarray:
         dl_kpc, ds_kpc = np.broadcast_arrays(dl_kpc, ds_kpc)
-        norm = self._lens_integral_until_array(ds_kpc)
+        norm = self.foreground_norm if self.foreground_norm is not None else self._lens_integral_until_array(ds_kpc)
         val = _interp_positive_tail_array(dl_kpc * 1000.0, self.distance_pc, self.lens_density_total, lower=0.0)
         out = np.zeros_like(dl_kpc, dtype=float)
         valid = (dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (norm > 0.0)
         np.divide(1000.0 * val, norm, out=out, where=valid)
         return out
+
+    def lens_normalization(self, ds_kpc):
+        if self.foreground_norm is not None:
+            return self.foreground_norm
+        return self._lens_integral_until(ds_kpc)
 
     def _lens_integral_until(self, ds_kpc: float) -> float:
         ds_pc = ds_kpc * 1000.0
@@ -860,7 +874,7 @@ class HistogramTables:
         dl_weights, ds_weights = np.meshgrid(one_d_weights, one_d_weights, indexing="ij")
 
         p_ds = np.array([self.distance.source_pdf(x) for x in distances])
-        lens_norm = np.array([self.distance._lens_integral_until(x) for x in distances])
+        lens_norm = np.array([self.distance.lens_normalization(x) for x in distances])
         lens_pdf = np.zeros_like(dl)
         ok_norm = lens_norm > 0.0
         lens_pdf[:, ok_norm] = (

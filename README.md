@@ -40,25 +40,15 @@ pip install -e ".[dev,docs]"
 
 ## Quick start
 
-First prepare histogram products for the event sightline. `PreRunner` uses the
-installed `genulens.pre_gapmoe` Python API by default.
-
-```python
-from gapmoe.pre_runner import PreRunner
-
-pre_run = PreRunner(output_dir="runs").run(
-    ra_deg=270.0,
-    dec_deg=-30.0,
-    run_name="event-001",
-)
-```
-
-Open that prepared directory and construct a sampler-independent prior:
+Prepare a histogram for the event sightline. Use `galaxy="koshimoto"` for
+native genulens, or pass a configured `SynthPopEvents` field to use SynthPop
+with the same grids, adaptive precision and interpolation.
 
 ```python
 import gapmoe
 
-backend = gapmoe.Histogram.open(pre_run.output_dir)
+l, b = 1.0, -3.0
+backend = gapmoe.Histogram.prepare("runs/event-001", galaxy="koshimoto", l=l, b=b)
 source = gapmoe.Isochrone(
     reference_band="Imag",
     color_bands=("Vmag", "Imag"),
@@ -67,8 +57,8 @@ source = gapmoe.Isochrone(
 )
 model = gapmoe.Model(
     gapmoe.ParamType(parallax=True, distance="sample"),
-    l=pre_run.l_deg,
-    b=pre_run.b_deg,
+    l=l,
+    b=b,
     source=source,
     extinction={"Imag": 0.0, "Vmag": 0.0},
     backend=backend,

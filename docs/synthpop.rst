@@ -48,46 +48,48 @@ their sky areas, stellar surface densities and selection functions.
 Prepare GAPMOE histogram tables
 -------------------------------
 
-Pass the configured field to the same histogram backend used for genulens
-pre-runs. Here field is the SynthPopEvents instance constructed above.
-Supply a new output directory. The result can be passed directly
-as the backend of Model or reopened in a later process.
+Use the same preparation call for either galaxy and give each result a new
+directory. The Koshimoto model uses the native genulens preprocessors. A
+configured SynthPopEvents field supplies the populations, stellar evolution,
+selection and kinematics for the SynthPop version.
 
 .. code-block:: python
 
    from gapmoe import Histogram
 
-   backend = Histogram.from_synthpop(field, "runs/huston-field", rng=42)
-   backend = Histogram.open("runs/huston-field", murel_interpolation="bilinear")
+   options = dict(l=field.l_deg, b=field.b_deg, seed=42)
+   koshimoto = Histogram.prepare("runs/koshimoto", galaxy="koshimoto", **options)
+   huston = Histogram.prepare("runs/huston", galaxy=field, **options)
 
-Preparation samples each populated SynthPop component at native distance-shell
-centres and tabulates the selected present-day lens mass per component,
-lens number density per cubic parsec, and source number density times the
-source volume factor. The rho table records a separate source base, so a
-source model or cut can differ from the lens model or cut. For each tabulated
-foreground distance pair, the proper-motion table contains the speed and
-position-angle marginals for the five standard source groups. The component
-mapping defaults to Huston2025. For another model, supply component_map from
-native population names to the names in GAPMOE's component order.
+Pass either result as the backend of Model. Histogram.open restores the saved
+motion interpolation (bilinear by default). Both paths use the same log-mass
+edges, distance grid, speed bins, position-angle bins and five source groups.
+The same GAPMOE reader applies the interpolation and tails. Neither preparation
+applies a KDE. Mass is conditional on Galactic component. Speed and angle are
+separate marginals at each foreground distance pair. The joint distance factor
+is proportional to lens number density times source number density times
+source distance squared, restricted to foreground lenses. Model supplies the
+event-rate factor once. Absolute rates across fields require additional
+normalization.
 
-The outputs are mass.dat, rho.dat, murel.dat and manifest.json. They use the
-standard GAPMOE factorization and existing interpolation and event-rate
-calculation. The sampler's event weights do not enter these tables.
-The histogram uses GAPMOE's normalized source radial prior and foreground
-lens density conditional on source distance. The direct sampler instead draws
-source shells in proportion to the number of available foreground pairs.
-The table also averages the mass function within each Galactic component
-and represents motion magnitude and angle with separate histograms. Provide a compatible source isochrone
-when conditioning on photometry; selections already imposed on SynthPop
-stars are included in the tables.
+At each distance pair the two generators check precision every err_check
+accepted pairs (default 100000), up to n_simu (10000000). In both the speed
+and angle marginals, at least 90 percent of eligible bins must reach
+1/sqrt(count) <= err_target (0.03). Eligible bins have midpoint CDF between
+0.01 and 0.99 and contain at least 0.0001 of all accepted draws. The criterion
+covers the aggregate marginals. Individual source groups can be sparse.
+Inspect the precision lines in murel.dat for convergence and speed overflow.
+Set autoerr=False for a fixed accepted count per pair.
 
-stars_per_component controls the number of native star proposals per component
-and shell (default 256). motion_stride selects distance centres for the motion
-grid (default every fifth centre plus the last). pairs_per_group sets the
-number of motion pairs per populated source group and distance pair (default
-2048). The manifest records these settings and the largest speed edge
-used to include all sampled relative motions. Check resolution and counts
-for each application, particularly in the nuclear stellar disk.
+SynthPop estimates the mass distribution and selection fraction from
+stars_per_component proposals (default 256) per occupied native shell and
+component. It evaluates each shell density on the common output distance grid.
+The native shell width sets the available spatial resolution. Motion uses
+independent, freshly generated selected stars at each tabulated distance pair.
+The default component mapping supports Huston2025. Supply component_map for
+other population names. Match lens and source cuts when comparing galaxies,
+and apply photometric evidence only once. The older Histogram.from_synthpop
+and PreRunner interfaces remain available for reproducing earlier preparations.
 
 Train and reuse a density
 -------------------------

@@ -31,7 +31,7 @@ def _sample_stars(field, edges, n, component_map):
                 f"no GAPMOE component mapping for SynthPop population {pop.name!r}"
             )
         component = COMPONENT_NAMES.index(target)
-        proposal_numbers[:, component] += counts[i] * pop.scale_factor
+        proposal_numbers[:, component] += counts[i]
         active = np.flatnonzero(counts[i] > 0)
         # Bound native stellar-evolution batches even for long sightlines.
         chunk = max(1, 16384 // n)
@@ -39,7 +39,7 @@ def _sample_stars(field, edges, n, component_map):
             shell = np.repeat(active[start : start + chunk], n)
             frame = field.stars(centers[shell], np.full(len(shell), i))
             accepted = shell[frame.index.to_numpy(dtype=int)]
-            weight = counts[i, accepted] * pop.scale_factor / n
+            weight = counts[i, accepted] / n
             block = frame[["Mass", "mul", "mub"]].copy()
             block["shell"], block["component"], block["number"] = (
                 accepted,

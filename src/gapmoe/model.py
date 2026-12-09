@@ -48,10 +48,69 @@ class Histogram:
     murel_interpolation: str = "nearest"
 
     @classmethod
+    def prepare(
+        cls,
+        directory,
+        *,
+        galaxy="koshimoto",
+        l,
+        b,
+        seed=0,
+        distance_max_pc=16000.0,
+        rho_step_pc=1.0,
+        murel_distance_step_pc=250.0,
+        mu_max_masyr=300.0,
+        dmu_masyr=0.5,
+        n_simu=10_000_000,
+        autoerr=True,
+        err_target=0.03,
+        err_check=100_000,
+        mass_range=(0.001, 120.0),
+        mass_bins=80,
+        murel_interpolation="bilinear",
+        stars_per_component=256,
+        component_map=None,
+    ):
+        """Build event-local mass, distance and motion tables in a new directory.
+
+        Supply a SynthPopEvents field or use the Koshimoto/genulens default.
+        Distances are in pc, proper motions in mas/yr and mass_range in solar
+        masses. Adaptive motion draws stop per distance pair at the precision
+        target or n_simu. Reopening the directory restores its interpolation.
+        """
+        from .histogram_preparation import prepare
+
+        settings = dict(
+            distance_max_pc=distance_max_pc,
+            rho_step_pc=rho_step_pc,
+            murel_distance_step_pc=murel_distance_step_pc,
+            mu_max_masyr=mu_max_masyr,
+            dmu_masyr=dmu_masyr,
+            n_simu=n_simu,
+            autoerr=autoerr,
+            err_target=err_target,
+            err_check=err_check,
+            seed=seed,
+        )
+        prepare(
+            directory,
+            galaxy,
+            l,
+            b,
+            settings=settings,
+            mass_range=mass_range,
+            mass_bins=mass_bins,
+            stars_per_component=stars_per_component,
+            component_map=component_map,
+            interpolation=murel_interpolation,
+        )
+        return cls.open(directory)
+
+    @classmethod
     def from_synthpop(cls, field, directory, *, rng, stars_per_component=256,
                       pairs_per_group=2048, motion_stride=5, component_map=None,
                       murel_interpolation="nearest") -> Histogram:
-        """Prepare mass/rho/murel tables from a configured SynthPopEvents field."""
+        """Reproduce the earlier fixed-pool SynthPop histogram prescription."""
         from .synthpop_tables import prepare
         if murel_interpolation not in {"nearest", "bilinear"}:
             raise ValueError("murel interpolation must be nearest or bilinear")
@@ -61,9 +120,11 @@ class Histogram:
         return cls.open(directory, murel_interpolation=murel_interpolation)
 
     @classmethod
-    def open(cls, directory: str | Path, *, murel_interpolation: str = "nearest") -> "Histogram":
+    def open(cls, directory: str | Path, *, murel_interpolation: str | None = None) -> "Histogram":
         directory = Path(directory).expanduser().resolve()
         manifest = json.loads((directory / "manifest.json").read_text())
+        if murel_interpolation is None:
+            murel_interpolation = manifest.get("murel_interpolation", "nearest")
         paths = {
             name: _artifact_path(directory, manifest[f"{name}_path"])
             for name in ("mass", "rho", "murel")
