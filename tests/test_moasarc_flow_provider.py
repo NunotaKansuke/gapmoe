@@ -4,7 +4,15 @@ import pytest
 
 from gapmoe.moasarc_physical import GapmoeFlowDensityProvider, load_gapmoe_flow_density
 
-jax.config.update("jax_enable_x64", True)
+@pytest.fixture(scope="module", autouse=True)
+def flow_precision():
+    previous = jax.config.jax_enable_x64
+    jax.config.update("jax_enable_x64", True)
+    try:
+        yield
+    finally:
+        jax.config.update("jax_enable_x64", previous)
+
 
 VALUES = dict(ML=0.4, DL=6.0, DS=8.5, mu_N=-2.0, mu_E=-4.0)
 

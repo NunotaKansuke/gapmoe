@@ -38,7 +38,7 @@ def test_parallax_free_backend_without_physical_sampler_rejects_dynamic_qmc():
 def test_source_group_qmc_rejects_unsupported_parameterization():
     galaxy = SimpleNamespace(density=SimpleNamespace())
 
-    with pytest.raises(ValueError, match="parallax-free"):
+    with pytest.raises(ValueError, match="support source_group_integration='exact' only"):
         ParameterizedGalaxyModel(
             galaxy,
             ParamType(parallax=True, distance="sample"),
@@ -49,7 +49,7 @@ def test_source_group_qmc_rejects_unsupported_parameterization():
 def test_source_group_integration_rejects_unknown_mode():
     galaxy = SimpleNamespace(density=SimpleNamespace())
 
-    with pytest.raises(ValueError, match="must be 'exact' or 'qmc'"):
+    with pytest.raises(ValueError, match="support source_group_integration='exact' only"):
         ParameterizedGalaxyModel(
             galaxy,
             ParamType(parallax=False),
