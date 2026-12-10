@@ -31,7 +31,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-synthpop = ["gapmoe-synthpop==0.1.1.dev0"]
 flow = [
   "equinox",
   "flowjax",

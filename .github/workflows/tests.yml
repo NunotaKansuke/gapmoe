@@ -28,7 +28,7 @@ jobs:
       - name: Install and exercise the SynthPop adapter
         if: matrix.python-version == '3.11'
         run: |
-          python -m pip install -e ".[synthpop]" -e ./integrations/synthpop
+          python -m pip install -e ./integrations/synthpop
           gapmoe-synthpop --help
 
       - name: Run tests

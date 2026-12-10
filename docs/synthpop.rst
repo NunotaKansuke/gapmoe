@@ -11,7 +11,7 @@ Installation
 
 From the gapmoe checkout, install both distributions together::
 
-   python -m pip install '.[synthpop]' ./integrations/synthpop
+   python -m pip install . ./integrations/synthpop
    python -m synthpop.migrate_interactive_part
 
 The gapmoe-synthpop generator is licensed under GPLv3 and depends on the

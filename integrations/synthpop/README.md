@@ -12,7 +12,7 @@ installed separately according to the chosen model.
 From the gapmoe checkout, install both projects:
 
 ```bash
-python -m pip install '.[synthpop]' ./integrations/synthpop
+python -m pip install . ./integrations/synthpop
 ```
 
 Follow the upstream first-install steps, including
