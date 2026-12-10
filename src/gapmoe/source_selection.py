@@ -253,7 +253,7 @@ class GenulensSourceModel:
     isochrone_table_path: str | None = None
     offset_provider: OffsetProvider | None = None
     min_initial_mass_msun: float = 0.09
-    # Request the full birth-IMF range.  Genulens intersects this with the
+    # Request the full birth-IMF range.  genulens intersects this with the
     # live mass support of every age/metallicity isochrone, avoiding both a
     # fixed 1-Msun giant truncation and a pile-up on the final isochrone row.
     max_initial_mass_msun: float = 100.0

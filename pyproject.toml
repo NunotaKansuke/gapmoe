@@ -24,8 +24,7 @@ classifiers = [
 ]
 dependencies = [
   "astropy",
-  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@1e2eb67f7362b107b430bbff0a8ff12d8910d661",
-  "gapmoe-genulens @ git+https://github.com/NunotaKansuke/gapmoe.git@1be4fa3c377665386213082232b75b20cf3a48ba#subdirectory=integrations/genulens",
+  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@870830511f6efd772cbb003e2bbb187d522f80fb",
   "jax",
   "numpy",
   "scipy>=1.10",

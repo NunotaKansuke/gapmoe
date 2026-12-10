@@ -12,7 +12,7 @@ from gapmoe.priors.parameterized import ParameterizedGalaxyModel
 
 
 class _ParameterizedStub:
-    """Minimal real-API stand-in; no MOASARC import is involved."""
+    """Minimal real-API stand-in; no moasarc import is involved."""
 
     def __init__(self, *, interpolation="bilinear", sampled_distance=True):
         self.calls = []

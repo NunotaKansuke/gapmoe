@@ -1,7 +1,7 @@
-"""MOASARC-facing adapter without a dependency on :mod:`moasarc`.
+"""moasarc-facing adapter without a dependency on :mod:`moasarc`.
 
-The adapter is deliberately a small protocol object: MOASARC only sees
-``names``, ``metadata()`` and ``log_density(values)``.  GAPMOE remains the
+The adapter is deliberately a small protocol object: moasarc only sees
+``names``, ``metadata()`` and ``log_density(values)``.  gapmoe remains the
 owner of the light-curve-to-Galaxy transformation and its Jacobian.
 """
 
@@ -59,10 +59,10 @@ class MagnitudeCalibration:
 
 
 class MoasarcGalaxyProvider:
-    """Adapt a ``ParameterizedGalaxyModel`` to MOASARC's named protocol.
+    """Adapt a ``ParameterizedGalaxyModel`` to moasarc's named protocol.
 
-    ``mode='conditional'`` evaluates GAPMOE's conditional event density and
-    leaves the source-flux prior to MOASARC.  ``mode='joint_cmd'`` evaluates
+    ``mode='conditional'`` evaluates gapmoe's conditional event density and
+    leaves the source-flux prior to moasarc.  ``mode='joint_cmd'`` evaluates
     the joint CMD density and converts its two calibrated magnitudes to the
     sampled physical flux measure exactly once.
     """
@@ -87,7 +87,7 @@ class MoasarcGalaxyProvider:
             raise TypeError("ParameterizedGalaxyModel must expose provider_metadata()")
         param_names = tuple(metadata.get("param_names", ()))
         if not param_names or len(set(param_names)) != len(param_names):
-            raise ValueError("GAPMOE provider metadata must declare unique param_names")
+            raise ValueError("gapmoe provider metadata must declare unique param_names")
         self.model = model
         self.mode = mode
         self._model_metadata = MappingProxyType(dict(metadata))
@@ -96,14 +96,14 @@ class MoasarcGalaxyProvider:
         required_context = dict(metadata.get("required_context", {}))
         needs_theta = required_context.get("thS") is not None
         if needs_theta and (not isinstance(theta_star_name, str) or not theta_star_name):
-            raise ValueError("this GAPMOE parameterization requires theta_star_name for thS")
+            raise ValueError("this gapmoe parameterization requires theta_star_name for thS")
         if theta_star_owned and not needs_theta:
-            raise ValueError("theta_star_owned requires a GAPMOE thS context")
+            raise ValueError("theta_star_owned requires a gapmoe thS context")
         self.theta_star_name = theta_star_name if needs_theta else None
         self.theta_star_owned = bool(theta_star_owned)
         for key, unit in required_context.items():
             if unit is not None and key != "thS" and key not in self._context:
-                raise ValueError(f"GAPMOE parameterization requires immutable context {key!r}")
+                raise ValueError(f"gapmoe parameterization requires immutable context {key!r}")
 
         raw_calibrations = {} if calibrations is None else dict(calibrations)
         if any(not isinstance(band, str) or not band for band in raw_calibrations):
@@ -135,7 +135,7 @@ class MoasarcGalaxyProvider:
             extra_names = (*extra_names, self.theta_star_name)
         names = (*param_names, *extra_names)
         if len(set(names)) != len(names):
-            raise ValueError("GAPMOE parameter names and adapter names must not overlap")
+            raise ValueError("gapmoe parameter names and adapter names must not overlap")
         self.names = names
 
     def _context_values(self, values):

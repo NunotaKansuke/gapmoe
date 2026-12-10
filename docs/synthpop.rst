@@ -1,15 +1,15 @@
-Use SynthPop with GAPMOE
+Use SynthPop with gapmoe
 ========================
 
 Draw weighted microlensing events from a SynthPop population, prepare a
 reusable histogram for inference, or train a flow for one selected field.
-SynthPop supplies stellar populations and their kinematics. GAPMOE pairs a
+SynthPop supplies stellar populations and their kinematics. gapmoe pairs a
 foreground lens with a background source and computes the event-rate weight.
 
 Installation
 ------------
 
-From the GAPMOE checkout, install both distributions together::
+From the gapmoe checkout, install both distributions together::
 
    python -m pip install '.[synthpop]' ./integrations/synthpop
    python -m synthpop.migrate_interactive_part
@@ -26,7 +26,7 @@ To keep generation in a separate environment, run the installed command::
 
 Use --source for a separate source configuration and --options for a JSON
 file of Histogram.prepare sampling settings. Transfer the resulting directory
-and use Histogram.open in a base GAPMOE installation. The Python interface
+and use Histogram.open in a base gapmoe installation. The Python interface
 below uses the installed generator in the same process.
 
 Draw events from stellar populations
@@ -91,7 +91,7 @@ for a maximum impact parameter of one. The proposal already includes the cone vo
 The normalization across survey fields or an absolute event rate requires
 their sky areas, stellar surface densities and selection functions.
 
-Prepare GAPMOE histogram tables
+Prepare gapmoe histogram tables
 -------------------------------
 
 Use the same preparation call for either galaxy and give each result a new
@@ -114,7 +114,7 @@ selection and kinematics for the SynthPop version.
 These small grids demonstrate the interface. Pass either result as the backend of Model. Histogram.open restores the saved
 motion interpolation (bilinear by default). Both paths use the same log-mass
 edges, distance grid, speed bins, position-angle bins and five source groups.
-For each distance pair, GAPMOE multiplies each lens component's present-day
+For each distance pair, gapmoe multiplies each lens component's present-day
 mass function by its joint speed and position-angle density for the selected
 source group. It then sums over lens components and source groups with their
 distance-dependent number fractions. Source photometry updates the source
@@ -150,7 +150,7 @@ Component-conditioned motion
 
 Both generators record the same accepted pairs in a 24 by 24 count grid
 per lens component and source group. The radial coordinate is
-u = μ²/(36+μ²) for speed in mas/yr. GAPMOE adds one pseudo-observation
+u = μ²/(36+μ²) for speed in mas/yr. gapmoe adds one pseudo-observation
 distributed like the pooled cell to each component pair, then fits a
 normalized cubic B-spline mixture with ten binned EM updates. The radial
 basis reflects at both ends of the unit interval and the angular basis is
@@ -234,7 +234,7 @@ used seed 971 (native seed 20261209), up to 4096 motion pairs per cell,
 0.5 mas/yr speed bins, 72 direction bins and bilinear distance interpolation.
 The percentages describe this field and selection.
 
-Roman source photometry in MOASARC
+Roman source photometry in moasarc
 ----------------------------------
 
 The Huston2025 MIST v1.2 WFIRST isochrones provide native Vega magnitudes

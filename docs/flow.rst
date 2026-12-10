@@ -16,7 +16,7 @@ Install the optional dependencies from this checkout:
 
    python -m pip install '.[flow]'
 
-The checkpoint ships with GAPMOE. Supply a source model for your bands and
+The checkpoint ships with gapmoe. Supply a source model for your bands and
 the extinction appropriate to your field. This example uses V and I with
 zero extinction for illustration.
 

@@ -189,7 +189,7 @@ def test_genulens_source_model_selects_default_table_from_bands() -> None:
             calls.append(tuple(bands))
             return "generator"
 
-    genulens = type("Genulens", (), {"ForwardSourceGenerator": Generator})
+    genulens = type("genulens", (), {"ForwardSourceGenerator": Generator})
     model = GenulensSourceModel(bands=("Imag", "Vmag"))
 
     assert model._load_generator(genulens) == "generator"

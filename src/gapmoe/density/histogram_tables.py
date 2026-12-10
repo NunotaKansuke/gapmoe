@@ -107,8 +107,10 @@ class DistanceDensityTable:
                 if not line.startswith("#"):
                     break
                 headers.append(line.strip())
-        explicit_source = "# GAPMOE source_base=rhoD_S" in headers
-        joint = "# GAPMOE foreground=joint" in headers
+        # Tables written before the lowercase rename carry "# GAPMOE ...".
+        headers = [h.lower() for h in headers]
+        explicit_source = "# gapmoe source_base=rhod_s" in headers
+        joint = "# gapmoe foreground=joint" in headers
         if explicit_source:
             if data.shape[1] != 37:
                 raise ValueError("explicit source base requires eleven rhoD_S columns and total")

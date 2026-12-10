@@ -1,4 +1,4 @@
-"""Prepare the standard GAPMOE mass, density and proper-motion tables from SynthPop."""
+"""Prepare the standard gapmoe mass, density and proper-motion tables from SynthPop."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ from gapmoe.density.histogram_tables import (
     SOURCE_GROUP_NAMES,
 )
 
-# GAPMOE numbers its seven thin disk age bins from zero, Huston2025 from one.
+# gapmoe numbers its seven thin disk age bins from zero, Huston2025 from one.
 _HUSTON = {f"thin_disk_{i + 1}": f"thin_disk_{i}" for i in range(7)}
 _HUSTON.update(thick_disk="thick_disk", bulge="bulge", nsd="NSD", halo="halo")
 
@@ -28,7 +28,7 @@ def _sample_stars(field, edges, n, component_map, source_bands=()):
         target = component_map.get(pop.name)
         if target not in COMPONENT_NAMES:
             raise ValueError(
-                f"no GAPMOE component mapping for SynthPop population {pop.name!r}"
+                f"no gapmoe component mapping for SynthPop population {pop.name!r}"
             )
         component = COMPONENT_NAMES.index(target)
         proposal_numbers[:, component] += counts[i]
@@ -196,7 +196,7 @@ def prepare(
                     np.sum(columns, axis=0),
                 )
             ),
-            header="log10(ML/Msun)   number per dex by GAPMOE component and total",
+            header="log10(ML/Msun)   number per dex by gapmoe component and total",
         )
         # 37 columns. Selected source and lens populations may be different;
         # the marked rhoD_S columns contain the explicit source number * DS^2.
@@ -213,7 +213,7 @@ def prepare(
                     source_radial.sum(1),
                 )
             ),
-            header="GAPMOE source_base=rhoD_S\nD_pc lens_components total proposed_lens_components total source_radial_components total",
+            header="gapmoe source_base=rhoD_S\nD_pc lens_components total proposed_lens_components total source_radial_components total",
         )
         with (stage / "murel.dat").open("w") as stream:
             stream.write(

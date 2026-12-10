@@ -14,8 +14,14 @@ def __getattr__(name):
     if name == "ROMAN_ISOCHRONE_TABLE":
         import genulens
 
-        return genulens.resolve_isochrone_table()
-    raise AttributeError(name)
+        try:
+            return genulens.resolve_isochrone_table()
+        except AttributeError as exc:  # genulens older than the pinned commit
+            raise ImportError(
+                "ROMAN_ISOCHRONE_TABLE needs a genulens build that provides "
+                "resolve_isochrone_table; reinstall gapmoe's pinned genulens"
+            ) from exc
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 ROMAN_AB_MINUS_VEGA = {
@@ -259,7 +265,7 @@ class StellarModel:
 
     @staticmethod
     def from_sample_grid(samples, *, bands, magnitude_covariance, source_photometry=None):
-        """Use one GAPMOE IsochroneSampleGrid with its original row probability masses."""
+        """Use one gapmoe IsochroneSampleGrid with its original row probability masses."""
         if isinstance(bands, str):
             raise ValueError("bands must be a sequence of band names")
         bands = tuple(bands)

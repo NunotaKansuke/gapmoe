@@ -295,7 +295,7 @@ class Model:
         return self._model.direction_samples
 
     def moasarc_prior(self, *, calibrations, context=None, mode="joint_cmd", theta_star_owned=True):
-        """Select CMD density and radius ownership when attaching to MOASARC.
+        """Select CMD density and radius ownership when attaching to moasarc.
 
         The existing joint, population-radius call remains the default. Set
         theta_star_owned=False for a separate empirical radius relation.

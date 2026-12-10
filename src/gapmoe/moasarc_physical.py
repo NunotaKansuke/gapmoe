@@ -1,8 +1,8 @@
-"""MOASARC provider for GAPMOE's decoded physical density.
+"""moasarc provider for gapmoe's decoded physical density.
 
-MOASARC owns the sampler and light-curve-to-physical transformation (its
+moasarc owns the sampler and light-curve-to-physical transformation (its
 ``KeplerGalacticPhysicalAdapter``).  This module intentionally does not import
-``gapmoe.ParamType`` or ``moasarc``: GAPMOE receives the already decoded
+``gapmoe.ParamType`` or ``moasarc``: gapmoe receives the already decoded
 ``(ML, DL, DS, mu_N, mu_E)`` values and returns only their source-conditioned
 Galactic log density.
 """
@@ -62,7 +62,7 @@ class EventPhotometricCalibration:
 
 
 class GapmoePhysicalDensityProvider:
-    """Expose ``GalaxyModel.log_density`` as a MOASARC prior provider."""
+    """Expose ``GalaxyModel.log_density`` as a moasarc prior provider."""
 
     def __init__(
         self,
@@ -127,7 +127,7 @@ def load_gapmoe_galaxy_model(
     *,
     include_event_rate: bool = True,
 ):
-    """Resume a prepared GAPMOE directory and attach event CMD metadata.
+    """Resume a prepared gapmoe directory and attach event CMD metadata.
 
     The prepared density tables do not carry the microlensing rate
     (DL^2 thetaE mu), so ``include_event_rate`` defaults to True.
@@ -159,7 +159,7 @@ def load_gapmoe_galaxy_model(
 
 
 class GapmoeFlowDensityProvider:
-    """Expose a rate-included ``FlowDensity`` as a MOASARC prior provider.
+    """Expose a rate-included ``FlowDensity`` as a moasarc prior provider.
 
     The Flow density is a function of the decoded ``(ML, DL, DS, mu_N, mu_E)``
     only, so no source-flux calibration is involved.
@@ -171,7 +171,7 @@ class GapmoeFlowDensityProvider:
         if not callable(getattr(density, "log_density", None)):
             raise TypeError("density must expose log_density(ML, DL, DS, mu_N, mu_E)")
         if not getattr(density, "event_rate_included", False):
-            raise ValueError("the MOASARC Flow provider requires a rate-included Flow density")
+            raise ValueError("the moasarc Flow provider requires a rate-included Flow density")
         self.density = density
         self.release = str(release)
 

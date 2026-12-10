@@ -1,4 +1,4 @@
-# GAPMOE SynthPop generator
+# gapmoe SynthPop generator
 
 This GPL-3.0-only distribution draws lens and source stars using the
 [SynthPop Galactic population model](https://github.com/synthpop-galaxy/synthpop).
@@ -9,7 +9,7 @@ installed separately according to the chosen model.
 
 ## Generate events or prepare a histogram
 
-From the GAPMOE checkout, install both projects:
+From the gapmoe checkout, install both projects:
 
 ```bash
 python -m pip install '.[synthpop]' ./integrations/synthpop

@@ -21,6 +21,20 @@ OptionSequence = Sequence[OptionValue]
 OptionMap = Mapping[str, Union[OptionValue, OptionSequence]]
 
 
+
+def _adapter():
+    """Return the private tool locations from the GPL genulens adapter."""
+    try:
+        from gapmoe_genulens import binary_dir, input_dir
+    except ModuleNotFoundError as exc:
+        raise ModuleNotFoundError(
+            "Koshimoto histogram preparation needs the gapmoe genulens adapter; "
+            "install it from the gapmoe checkout with "
+            "`python -m pip install ./integrations/genulens`"
+        ) from exc
+    return binary_dir, input_dir
+
+
 @dataclass(frozen=True)
 class PreRunResult:
     ra_deg: Optional[float]
@@ -53,7 +67,7 @@ class GenulensEnvironment:
 
 
 class PreRunner:
-    """Write event-local GAPMOE tables with the installed Koshimoto adapter."""
+    """Write event-local gapmoe tables with the installed Koshimoto adapter."""
 
     required_tools = ("calc_rho_profile", "calc_mass_dist", "calc_murel_dist")
 
@@ -77,7 +91,7 @@ class PreRunner:
         """Return the tool locations for the installed adapter or legacy checkout."""
 
         if self.backend == "python":
-            from gapmoe_genulens import binary_dir, input_dir
+            binary_dir, input_dir = _adapter()
 
             available = tuple(tool for tool in self.required_tools if (binary_dir() / tool).is_file())
             return GenulensEnvironment(
@@ -471,7 +485,7 @@ class PreRunner:
     ) -> Sequence[str]:
         cmd = self._command(tool, options)
         if self.backend == "python":
-            from gapmoe_genulens import binary_dir, input_dir
+            binary_dir, input_dir = _adapter()
 
             cmd[0] = str(binary_dir() / tool)
             data = input_dir()

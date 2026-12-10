@@ -74,7 +74,7 @@ int main(int argc, char **argv)
         args.emplace_back("NSD");
         args.emplace_back("1");
     }
-    args.emplace_back("__PRE_GAPMOE_SOURCE_COMPONENT");
+    args.emplace_back("__FORCE_SOURCE_COMPONENT");
     args.emplace_back(std::to_string(source_component));
 
     std::vector<char *> forwarded;

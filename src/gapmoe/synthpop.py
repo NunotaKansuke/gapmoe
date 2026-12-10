@@ -6,7 +6,7 @@ except ModuleNotFoundError as exc:
     if exc.name != "gapmoe_synthpop":
         raise
     raise ModuleNotFoundError(
-        "SynthPop generation requires gapmoe-synthpop. From the GAPMOE "
+        "SynthPop generation requires gapmoe-synthpop. From the gapmoe "
         "checkout install with: pip install '.[synthpop]' ./integrations/synthpop"
     ) from exc
 

@@ -1,1 +1,1 @@
-"""GPL-licensed SynthPop event generator for GAPMOE."""
+"""GPL-licensed SynthPop event generator for gapmoe."""

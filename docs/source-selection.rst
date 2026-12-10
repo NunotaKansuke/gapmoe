@@ -33,7 +33,7 @@ source-photometry factor itself belongs in the target density.
 ``model.source_radius`` and ``model.log_theta_star_density`` expose the source
 population summaries associated with the same CMD model.
 
-Joint stellar model for MOASARC
+Joint stellar model for moasarc
 -------------------------------
 
 Build one source model from the absolute magnitudes, radii in solar units, and
@@ -56,15 +56,15 @@ order. The red band is the default reference.
        "V": gapmoe.MagnitudeCalibration("Fs_surveyV", zp_v),
        "I": gapmoe.MagnitudeCalibration("Fs_surveyI", zp_i),
    }
-   # fit is a MOASARC BayesModel with surveyV and surveyI datasets.
+   # fit is a moasarc BayesModel with surveyV and surveyI datasets.
    fit.photometry(reference="surveyI")
    prior = galaxy.moasarc_prior(calibrations=calibrations, context={"vEarth": v_earth})
    fit.galactic_prior(prior, source_from_provider=True)
 
-The calibrations convert dataset fluxes to apparent magnitudes. GAPMOE
+The calibrations convert dataset fluxes to apparent magnitudes. gapmoe
 evaluates their joint density and the density in log angular radius, with
 the flux Jacobian applied once. Configure the remaining event parameters,
-blend fluxes and Gaussian likelihood in MOASARC.
+blend fluxes and Gaussian likelihood in moasarc.
 
 For each proposed source distance, each row predicts its apparent CMD
 with the sightline extinction and its angular radius from its physical radius.
@@ -102,7 +102,7 @@ Choosing the stellar population at preparation
 ----------------------------------------------
 
 Pass the foreground galaxy and the two source bands (blue, red) to Histogram.prepare.
-The red band is the reference magnitude. GAPMOE prepares the intrinsic CMD and
+The red band is the reference magnitude. gapmoe prepares the intrinsic CMD and
 conditional log-radius moments once and loads them from cmd_prior.npz at inference::
 
     backend = Histogram.prepare("runs/field", galaxy="koshimoto", l=l, b=b,
@@ -125,7 +125,7 @@ physical count weights. Intrinsic magnitudes exclude distance and extinction.
 The CMD is averaged within each component along the prepared sightline. The
 finite number of luminous stars in brief evolutionary phases limits its precision.
 
-Choosing source photometry in MOASARC
+Choosing source photometry in moasarc
 -------------------------------------
 
 After photometry(), attach the galaxy at inference::
@@ -155,5 +155,5 @@ For source fluxes in microjanskys use the band-specific Vega zero points::
                          source_from_provider=True, calibrations=cal)
 
 Use apparent fluxes and specify the sightline extinction separately on the
-GAPMOE model. Previously saved tables retain the model that generated them.
+gapmoe model. Previously saved tables retain the model that generated them.
 Prepare a new directory to use Roman2024 and the native component quadrature.

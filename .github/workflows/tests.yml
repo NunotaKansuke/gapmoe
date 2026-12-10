@@ -23,7 +23,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgsl-dev
 
       - name: Install package
-        run: python -m pip install -e ".[dev,flow]"
+        run: python -m pip install -e ".[dev,flow]" ./integrations/genulens
 
       - name: Install and exercise the SynthPop adapter
         if: matrix.python-version == '3.11'

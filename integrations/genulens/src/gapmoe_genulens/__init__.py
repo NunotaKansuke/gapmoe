@@ -1,4 +1,4 @@
-"""Locations of the native tools used by GAPMOE's Koshimoto histogram provider."""
+"""Locations of the native tools used by gapmoe's Koshimoto histogram provider."""
 
 import os
 from importlib.metadata import distribution

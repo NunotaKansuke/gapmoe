@@ -1,20 +1,20 @@
 [build-system]
 requires = [
   "scikit-build-core>=0.10",
-  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@1e2eb67f7362b107b430bbff0a8ff12d8910d661",
+  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@870830511f6efd772cbb003e2bbb187d522f80fb",
 ]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "gapmoe-genulens"
 version = "0.1.1.dev0"
-description = "Native Koshimoto-model preprocessing for GAPMOE"
+description = "Native Koshimoto-model preprocessing for gapmoe"
 requires-python = ">=3.10"
 readme = "README.md"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 dependencies = [
-  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@1e2eb67f7362b107b430bbff0a8ff12d8910d661",
+  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@870830511f6efd772cbb003e2bbb187d522f80fb",
 ]
 
 [tool.scikit-build]

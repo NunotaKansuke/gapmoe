@@ -1,10 +1,19 @@
-# GAPMOE genulens adapter
+# gapmoe genulens adapter
 
-GAPMOE installs this adapter with its default Koshimoto histogram backend.
-Call `gapmoe.Histogram.prepare` to prepare a prior for a sightline. The
-adapter builds native mass, distance, proper-motion and flow-sample tools
-against the same pinned genulens model library and headers used at runtime.
-The executables are private package files.
+This package lets gapmoe prepare histogram priors from the Koshimoto Galactic
+model. It compiles small native tools against the installed genulens model
+library and runs them when you call `gapmoe.Histogram.prepare` with the
+default `galaxy="koshimoto"`.
 
-The native helper sources were moved from the genulens development fork
-(commit `3ed91a9`) and retain its GPL-3.0-only license. See [LICENSE](LICENSE).
+Install it from the gapmoe checkout:
+
+```bash
+python -m pip install . ./integrations/genulens
+```
+
+genulens itself stays a general-purpose simulator; everything specific to
+gapmoe's tables lives here. The executables are private package files and are
+not meant to be called directly.
+
+The native sources originally lived in the genulens development fork
+(commit `3ed91a9`) and keep its GPL-3.0-only license. See [LICENSE](LICENSE).
