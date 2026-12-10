@@ -15,8 +15,8 @@ This includes the default Galactic model, the Koshimoto model from genulens.
 Building genulens needs a C++ compiler, CMake and GSL; set
 `GSL_ROOT=/path/to/gsl` if GSL is not on the default path.
 
-Optional: `python -m pip install ./integrations/synthpop` adds SynthPop
-populations, and `'.[flow]'` adds the bundled pretrained Flow priors.
+Optional extras: `'.[synthpop]'` adds SynthPop populations and `'.[flow]'`
+adds the bundled pretrained Flow priors.
 
 ## Your first prior
 
@@ -76,8 +76,8 @@ Please also cite the Galactic model you used, as listed in the
 
 ## License
 
-gapmoe is [MIT licensed](LICENSE). The optional
-[SynthPop adapter](integrations/synthpop/README.md) is a separate GPL-3.0-only
-package.
+gapmoe is [MIT licensed](LICENSE). The `synthpop` extra installs the
+[SynthPop adapter](integrations/synthpop/README.md) and SynthPop, which are
+separate GPL-3.0-only packages.
 
 This project is developed with assistance from OpenAI Codex and Anthropic Claude.

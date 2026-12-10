@@ -2,6 +2,8 @@ import jax
 import jax.numpy as jnp
 import pytest
 
+pytest.importorskip("equinox")
+
 from gapmoe.moasarc_physical import GapmoeFlowDensityProvider, load_gapmoe_flow_density
 
 @pytest.fixture(scope="module", autouse=True)

@@ -195,9 +195,9 @@ def test_histogram_jits(histogram_density: HistogramDensity) -> None:
     jit_log_prob = float(jax.jit(jax_prior.log_prob)(ml, dl, ds, mu_n, mu_e))
 
     assert np.isfinite(jax_log_prob)
-    assert jax_log_prob == pytest.approx(numpy_log_prob, rel=1e-5, abs=1e-5)
+    assert jax_log_prob == pytest.approx(float(numpy_log_prob), rel=1e-5, abs=1e-5)
     assert jit_log_density == pytest.approx(float(histogram_density.log_density(ml, dl, ds, mu_n, mu_e)), rel=1e-5, abs=1e-5)
-    assert jit_log_prob == pytest.approx(numpy_log_prob, rel=1e-5, abs=1e-5)
+    assert jit_log_prob == pytest.approx(float(numpy_log_prob), rel=1e-5, abs=1e-5)
 
 
 def test_histogram_jax_gradients_are_finite(histogram_density: HistogramDensity) -> None:

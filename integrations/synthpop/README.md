@@ -9,14 +9,16 @@ installed separately according to the chosen model.
 
 ## Generate events or prepare a histogram
 
-From the gapmoe checkout, install both projects:
+Install it as the `synthpop` extra of gapmoe:
 
 ```bash
-python -m pip install . ./integrations/synthpop
+python -m pip install '.[synthpop]'
 ```
 
-Follow the upstream first-install steps, including
-`python -m synthpop.migrate_interactive_part`. The Python interface is
+While working on this adapter, install it from the checkout instead with
+`python -m pip install -e ./integrations/synthpop`. MIST isochrones download
+on first use; `python -m synthpop.migrate_interactive_part` optionally moves
+SynthPop's data out of the installed package. The Python interface is
 `gapmoe.SynthPopEvents`. Run `gapmoe-synthpop --help` to generate tables
 in a separate environment for use with `gapmoe.Histogram.open`.
 
