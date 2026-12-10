@@ -27,7 +27,7 @@ dependencies = [
   # The SynthPop adapter is a separate GPL-3.0-only distribution kept in
   # integrations/synthpop. Bump this commit after changing the adapter.
   "gapmoe-synthpop @ git+https://github.com/NunotaKansuke/gapmoe.git@673f5813b02827665bdda6da75389ba927c46ebc#subdirectory=integrations/synthpop",
-  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@b4ad9e9966bb21a8256fc414b7cabca62ccab3ef",
+  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@ee91c8128c0abd3e7dbf80db1140146c0f8e8224",
   "jax",
   "numpy",
   "scipy>=1.10",
