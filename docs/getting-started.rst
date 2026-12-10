@@ -1,9 +1,8 @@
 Prepare a histogram
 ===================
 
-Install gapmoe and its genulens adapter from the checkout with
-``python -m pip install . ./integrations/genulens``. Building the native
-genulens model and the adapter requires Git, a C++ compiler, CMake and GSL.
+Install gapmoe with ``python -m pip install .``. This also builds genulens,
+which needs Git, a C++ compiler, CMake and GSL.
 For a pretrained model on a supported bulge sightline, see :doc:`flow`.
 
 Choose a sightline

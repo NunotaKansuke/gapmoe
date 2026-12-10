@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sys
-from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +24,7 @@ def test_pre_runner_environment_reports_missing_tools(tmp_path: Path) -> None:
     assert not env.ok
 
 
-def test_pre_runner_uses_installed_gapmoe_tools(monkeypatch, tmp_path: Path) -> None:
+def test_pre_runner_uses_genulens_private_tools(monkeypatch, tmp_path: Path) -> None:
     calls = []
 
     class Table:
@@ -36,9 +34,7 @@ def test_pre_runner_uses_installed_gapmoe_tools(monkeypatch, tmp_path: Path) -> 
     tools.mkdir()
     for name in PreRunner.required_tools:
         (tools / name).touch()
-    monkeypatch.setitem(sys.modules, "gapmoe_genulens", SimpleNamespace(
-        binary_dir=lambda: tools, input_dir=lambda: tmp_path,
-    ))
+    monkeypatch.setattr("gapmoe.pre_runner._genulens_dirs", lambda: (tools, tmp_path))
 
     def run(cmd, *, cwd, env, stdout, check):
         assert env["GENULENS_INPUT_DIR"] == str(tmp_path)

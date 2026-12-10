@@ -22,17 +22,15 @@ OptionMap = Mapping[str, Union[OptionValue, OptionSequence]]
 
 
 
-def _adapter():
-    """Return the private tool locations from the GPL genulens adapter."""
-    try:
-        from gapmoe_genulens import binary_dir, input_dir
-    except ModuleNotFoundError as exc:
-        raise ModuleNotFoundError(
-            "Koshimoto histogram preparation needs the gapmoe genulens adapter; "
-            "install it from the gapmoe checkout with "
-            "`python -m pip install ./integrations/genulens`"
-        ) from exc
-    return binary_dir, input_dir
+def _genulens_dirs():
+    """Return genulens's private prior-table tools and its input data."""
+    import os
+    from importlib.metadata import distribution
+
+    share = Path(distribution("genulens").locate_file("share/genulens"))
+    override = os.environ.get("GENULENS_INPUT_DIR")
+    inputs = Path(override).resolve() if override else share / "input_files"
+    return share / "libexec", inputs
 
 
 @dataclass(frozen=True)
@@ -91,12 +89,12 @@ class PreRunner:
         """Return the tool locations for the installed adapter or legacy checkout."""
 
         if self.backend == "python":
-            binary_dir, input_dir = _adapter()
+            binary_dir, input_dir = _genulens_dirs()
 
-            available = tuple(tool for tool in self.required_tools if (binary_dir() / tool).is_file())
+            available = tuple(tool for tool in self.required_tools if (binary_dir / tool).is_file())
             return GenulensEnvironment(
-                genulens_root=input_dir().parent,
-                pre_gapmoe_dir=binary_dir(),
+                genulens_root=input_dir.parent,
+                pre_gapmoe_dir=binary_dir,
                 available_tools=available,
                 missing_tools=tuple(tool for tool in self.required_tools if tool not in available),
                 backend="python",
@@ -339,7 +337,10 @@ class PreRunner:
             missing = list(self.check_environment().missing_tools)
             if missing:
                 names = ", ".join(missing)
-                raise RuntimeError(f"Missing gapmoe-genulens executable(s): {names}.")
+                raise RuntimeError(
+                    f"genulens is missing prior-table tool(s) {names}; "
+                    "reinstall gapmoe's pinned genulens"
+                )
             return
 
         assert self.pre_gapmoe_dir is not None
@@ -485,10 +486,10 @@ class PreRunner:
     ) -> Sequence[str]:
         cmd = self._command(tool, options)
         if self.backend == "python":
-            binary_dir, input_dir = _adapter()
+            binary_dir, input_dir = _genulens_dirs()
 
-            cmd[0] = str(binary_dir() / tool)
-            data = input_dir()
+            cmd[0] = str(binary_dir / tool)
+            data = input_dir
             with output_path.open("w") as stdout:
                 subprocess.run(
                     cmd, cwd=data, env={**os.environ, "GENULENS_INPUT_DIR": str(data)},

@@ -7,16 +7,16 @@ mass, lens and source distance, and relative proper motion.
 
 ## Install
 
-Install gapmoe together with the Galactic model you want to use:
-
 ```bash
-python -m pip install . ./integrations/genulens   # Koshimoto model via genulens (default)
-python -m pip install . ./integrations/synthpop   # SynthPop populations
+python -m pip install .
 ```
 
-You can install both. Building genulens needs a C++ compiler, CMake and GSL;
-set `GSL_ROOT=/path/to/gsl` if GSL is not on the default path. To use the
-bundled pretrained Flow priors, add the `flow` extra: `'.[flow]'`.
+This includes the default Galactic model, the Koshimoto model from genulens.
+Building genulens needs a C++ compiler, CMake and GSL; set
+`GSL_ROOT=/path/to/gsl` if GSL is not on the default path.
+
+Optional: `python -m pip install ./integrations/synthpop` adds SynthPop
+populations, and `'.[flow]'` adds the bundled pretrained Flow priors.
 
 ## Your first prior
 
@@ -27,7 +27,7 @@ from gapmoe import Histogram, Model, ParamType
 
 l, b = 1.0, -3.0  # Galactic longitude and latitude, degrees
 backend = Histogram.prepare(
-    "runs/first-field", galaxy="koshimoto", l=l, b=b,
+    "runs/first-field", l=l, b=b,
     distance_max_pc=3000, rho_step_pc=100, murel_distance_step_pc=1000,
     n_simu=1024, autoerr=False, seed=42,
 )
@@ -35,8 +35,9 @@ model = Model(ParamType(parallax=True, distance="sample"), l=l, b=b, backend=bac
 print(model.names)
 ```
 
-To use SynthPop instead, pass a configured `SynthPopEvents` field as `galaxy`
-(see [SynthPop](docs/synthpop.rst)). Everything after `prepare` stays the same.
+With the SynthPop option installed, pass `galaxy=` a configured
+`SynthPopEvents` field (see [SynthPop](docs/synthpop.rst)).
+
 On later runs, reopen the tables with `Histogram.open("runs/first-field")`.
 This small grid is only for trying the API; the
 [getting-started guide](docs/getting-started.rst) gives production settings.
@@ -56,7 +57,7 @@ Example notebooks are in [example/](example/), and the rendered docs are at
 ## Development
 
 ```bash
-python -m pip install -e '.[dev,docs,flow]' ./integrations/genulens
+python -m pip install -e '.[dev,docs,flow]'
 pytest -q
 sphinx-build -W -b html docs docs/_build/html
 ```
@@ -75,8 +76,8 @@ Please also cite the Galactic model you used, as listed in the
 
 ## License
 
-gapmoe is [MIT licensed](LICENSE). The [genulens](integrations/genulens/README.md)
-and [SynthPop](integrations/synthpop/README.md) adapters are separate
-GPL-3.0-only packages.
+gapmoe is [MIT licensed](LICENSE). The optional
+[SynthPop adapter](integrations/synthpop/README.md) is a separate GPL-3.0-only
+package.
 
 This project is developed with assistance from OpenAI Codex and Anthropic Claude.

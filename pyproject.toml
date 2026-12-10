@@ -24,7 +24,7 @@ classifiers = [
 ]
 dependencies = [
   "astropy",
-  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@870830511f6efd772cbb003e2bbb187d522f80fb",
+  "genulens @ git+https://github.com/NunotaKansuke/genulens.git@b4ad9e9966bb21a8256fc414b7cabca62ccab3ef",
   "jax",
   "numpy",
   "scipy>=1.10",
