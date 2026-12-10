@@ -25,10 +25,11 @@ jobs:
       - name: Install package
         run: python -m pip install -e ".[dev,flow]"
 
-      - name: Install and exercise the SynthPop adapter
+      - name: Test the SynthPop adapter from this checkout
         if: matrix.python-version == '3.11'
         run: |
-          python -m pip install -e ./integrations/synthpop
+          # gapmoe pins a pushed adapter commit; replace it with this checkout.
+          python -m pip install --no-deps -e ./integrations/synthpop
           gapmoe-synthpop --help
 
       - name: Run tests
@@ -48,14 +49,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgsl-dev
 
       - name: Install package without extras
-        run: python -m pip install .
+        run: |
+          python -m pip install .
+          gapmoe-synthpop --help
 
       - name: Evaluate a histogram with the core installation
         run: |
           python - <<'PYTHON'
           import math
           from importlib.util import find_spec
-          assert find_spec("gapmoe_synthpop") is None
+          assert find_spec("gapmoe_synthpop") is not None
           from pathlib import Path
 
           from gapmoe.density import HistogramDensity
