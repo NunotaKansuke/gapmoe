@@ -26,7 +26,7 @@ dependencies = [
   "astropy",
   # The SynthPop adapter is a separate GPL-3.0-only distribution kept in
   # integrations/synthpop. Bump this commit after changing the adapter.
-  "gapmoe-synthpop @ git+https://github.com/NunotaKansuke/gapmoe.git@89c7bc723fa07ec2ed21c07e690dddbf832715df#subdirectory=integrations/synthpop",
+  "gapmoe-synthpop @ git+https://github.com/NunotaKansuke/gapmoe.git@673f5813b02827665bdda6da75389ba927c46ebc#subdirectory=integrations/synthpop",
   "genulens @ git+https://github.com/NunotaKansuke/genulens.git@b4ad9e9966bb21a8256fc414b7cabca62ccab3ef",
   "jax",
   "numpy",
