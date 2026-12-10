@@ -6,8 +6,8 @@ except ModuleNotFoundError as exc:
     if exc.name != "gapmoe_synthpop":
         raise
     raise ModuleNotFoundError(
-        "SynthPop generation requires the synthpop extra: "
-        "pip install 'gapmoe[synthpop]'"
+        "SynthPop generation requires gapmoe-synthpop, which gapmoe installs; "
+        "reinstall gapmoe"
     ) from exc
 
 __all__ = ["SynthPopEvents"]

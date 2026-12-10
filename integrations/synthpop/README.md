@@ -9,13 +9,8 @@ installed separately according to the chosen model.
 
 ## Generate events or prepare a histogram
 
-Install it as the `synthpop` extra of gapmoe:
-
-```bash
-python -m pip install '.[synthpop]'
-```
-
-While working on this adapter, install it from the checkout instead with
+gapmoe installs it as a dependency, so `python -m pip install .` from the
+gapmoe checkout is enough. While working on this adapter, install it from the checkout instead with
 `python -m pip install -e ./integrations/synthpop`. MIST isochrones download
 on first use; `python -m synthpop.migrate_interactive_part` optionally moves
 SynthPop's data out of the installed package. The Python interface is

@@ -9,13 +9,9 @@ foreground lens with a background source and computes the event-rate weight.
 Installation
 ------------
 
-Install gapmoe with the ``synthpop`` extra::
-
-   python -m pip install '.[synthpop]'
-
-This adds the gapmoe-synthpop generator and the SynthPop repository at a
-pinned revision. Both are licensed under GPLv3 and installed as separate
-packages; gapmoe itself stays MIT. The MIST isochrones download on first use.
+``python -m pip install .`` also installs the gapmoe-synthpop generator and
+the SynthPop repository at a pinned revision. Both are licensed under GPLv3
+and installed as separate packages; gapmoe itself stays MIT. The MIST isochrones download on first use.
 They can reach several GB inside the installed package, so optionally run
 ``python -m synthpop.migrate_interactive_part`` first to keep SynthPop's
 models and data in a directory of your choice. For scientific

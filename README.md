@@ -11,12 +11,12 @@ mass, lens and source distance, and relative proper motion.
 python -m pip install .
 ```
 
-This includes the default Galactic model, the Koshimoto model from genulens.
+This installs both Galactic models: the default Koshimoto model from genulens
+and SynthPop populations, chosen with `galaxy=` when preparing tables.
 Building genulens needs a C++ compiler, CMake and GSL; set
 `GSL_ROOT=/path/to/gsl` if GSL is not on the default path.
 
-Optional extras: `'.[synthpop]'` adds SynthPop populations and `'.[flow]'`
-adds the bundled pretrained Flow priors.
+The optional `'.[flow]'` extra adds the bundled pretrained Flow priors.
 
 ## Your first prior
 
@@ -76,8 +76,8 @@ Please also cite the Galactic model you used, as listed in the
 
 ## License
 
-gapmoe is [MIT licensed](LICENSE). The `synthpop` extra installs the
-[SynthPop adapter](integrations/synthpop/README.md) and SynthPop, which are
-separate GPL-3.0-only packages.
+gapmoe is [MIT licensed](LICENSE). Its dependencies genulens, SynthPop and the
+[SynthPop adapter](integrations/synthpop/README.md) are separate GPL-3.0-only
+packages.
 
 This project is developed with assistance from OpenAI Codex and Anthropic Claude.
