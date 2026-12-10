@@ -12,10 +12,14 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from scipy.stats import ks_2samp
 
 from gapmoe.param_types import ParamType
 from gapmoe.param_types._orbit_proposal import (
     OrbitProposal,
+    _candidates_kepler,
+    _context_scalars,
+    _default_priors_kepler,
     sample_orbit_completion,
     sample_orbit_completion_circular,
 )
@@ -120,6 +124,25 @@ def test_acceptance_diagnostics_present_and_sane():
     assert prop.n_proposed >= prop.n_accepted
     assert prop.acceptance == prop.n_accepted / prop.n_proposed
     assert prop.n_requested == 100
+
+
+def test_free_kepler_completion_is_rejection_free_and_matches_legacy_law():
+    """The direct path removes wasted candidates, not a scientific filter."""
+    n = 2000
+    direct = sample_orbit_completion(fixed=_FIXED, context=_CTX, n=n, rng=123)
+    assert direct.acceptance == 1.0
+    assert direct.n_proposed == direct.n_accepted == n
+    assert direct.prior_spec["construction"] == "direct_physical_forward"
+
+    # Reproduce the old candidate law independently: all its rows were valid
+    # for an unpinned orbit, so retaining them was an identity operation.
+    _, _, thE, _, _, GM, dl_max = _context_scalars(_FIXED, _CTX)
+    legacy = _candidates_kepler(
+        np.random.default_rng(456), n, _default_priors_kepler(), _FIXED,
+        GM, thE, dl_max,
+    )
+    for col in range(legacy.shape[1]):
+        assert ks_2samp(direct.draws[:, col], legacy[:, col]).statistic < 0.06
 
 
 def test_hostile_pinned_g_errors_without_hanging():

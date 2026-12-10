@@ -353,6 +353,45 @@ def _run_rejection(*, fixed, context, n, element_prior, rng, max_tries,
     batch_kernel = jax.jit(jax.vmap(kernel, in_axes=(0, None, None)))
     batch_valid = jax.jit(jax.vmap(valid_fn))
 
+    # If no gamma coordinate is pinned, the physical forward construction is
+    # itself a parametrisation of the valid bound-orbit support.  The former
+    # rejection loop still made 2*n candidates and ran the inverse target map
+    # just to keep its first n rows.  Keep that map as an invariant check, but
+    # do not use it as a stochastic filter.  Pinned coordinates remain a real
+    # constrained conditional problem and use the rejection path below, as do
+    # user element priors, which may put mass outside the bound-orbit support.
+    if len(free_cols) == len(orbit_names) and not element_prior:
+        cand = candidate_fn(rng, int(n), priors, fixed, GM, thE, DL_max)
+        thetas = np.tile(theta_template, (int(n), 1))
+        for nm in free_cols:
+            thetas[:, name_to_idx[nm]] = cand[:, orbit_idx[nm]]
+        outs = np.asarray(batch_kernel(jnp.asarray(thetas), thS, vEarth))
+        finite = np.all(np.isfinite(thetas[:, free_idx]), axis=1)
+        valid = np.asarray(batch_valid(jnp.asarray(outs))) & finite
+        if not np.all(valid):  # pragma: no cover - construction invariant
+            raise RuntimeError(
+                "physical orbit forward construction produced an invalid "
+                "bound orbit; this indicates a convention mismatch"
+            )
+        derived = (
+            {nm: outs[:, col].copy() for nm, col in derived_cols.items()}
+            if with_derived else None
+        )
+        return OrbitProposal(
+            draws=thetas[:, free_idx], columns=free_cols,
+            conditioned_on={k: float(v) for k, v in fixed.items()},
+            acceptance=1.0, n_accepted=int(n), n_proposed=int(n),
+            n_requested=int(n), variant=variant, theta_names=theta_names,
+            derived=derived,
+            prior_spec={
+                "thE_mas": thE, "piE": piE, "ML_Msun": ML,
+                "DL_max_kpc": DL_max,
+                "dl_frac_range": _DEFAULT_DL_FRAC_RANGE,
+                "overridden": sorted(element_prior) if element_prior else [],
+                "construction": "direct_physical_forward",
+            },
+        )
+
     accepted_rows = []
     accepted_outs = []
     n_accepted = 0
