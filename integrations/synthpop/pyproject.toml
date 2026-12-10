@@ -16,6 +16,7 @@ dependencies = [
   "synthpop @ git+https://github.com/synthpop-galaxy/synthpop.git@bc170e053231e19965f6085e397d029e683b1ed5",
   "numpy",
   "astropy",
+  "matplotlib",  # SynthPop imports it for MIST isochrones without declaring it
   "pandas",
 ]
 
