@@ -17,7 +17,7 @@ SynthPop's data out of the installed package. The Python interface is
 `gapmoe.SynthPopEvents`. Run `gapmoe-synthpop --help` to generate tables
 in a separate environment for use with `gapmoe.Histogram.open`.
 
-For a complete Python example, follow the [SynthPop user guide](https://github.com/NunotaKansuke/gapmoe/blob/dev/docs/synthpop.rst).
+For a complete Python example, follow the [SynthPop user guide](https://github.com/NunotaKansuke/gapmoe/blob/main/docs/synthpop.rst).
 
 For scientific use cite [Klüter & Huston et al. (2025)](https://ui.adsabs.harvard.edu/abs/2025AJ....169..317K/abstract)
 and the components used for the selected population model.
