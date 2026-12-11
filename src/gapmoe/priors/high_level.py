@@ -43,7 +43,7 @@ class IsochroneModel:
     color_range: tuple[float, float] | None = None
     population: SourcePopulation | None = None
     table: CmdPriorTable | None = None
-    cmd_interpolation: str = "bilinear"
+    cmd_interpolation: str | None = None
     log_cubic_floor_relative: float = 1.0e-12
     log_cubic_padding_cells: int = 3
 
@@ -77,8 +77,8 @@ class IsochroneModel:
                 raise ValueError(f"{name} must be a (minimum, maximum) pair")
             if bounds is not None and bounds[0] >= bounds[1]:
                 raise ValueError(f"{name} must have minimum < maximum")
-        if self.cmd_interpolation not in {"bilinear", "log_cubic"}:
-            raise ValueError("cmd_interpolation must be 'bilinear' or 'log_cubic'")
+        if self.cmd_interpolation not in {None, "bilinear", "log_cubic", "smooth_linear"}:
+            raise ValueError("unknown CMD interpolation")
         if self.log_cubic_floor_relative <= 0.0:
             raise ValueError("log_cubic_floor_relative must be positive")
         if self.log_cubic_padding_cells < 3:

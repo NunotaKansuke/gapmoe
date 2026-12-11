@@ -149,6 +149,9 @@ class DistanceDensityTable:
 class CmdPriorEvaluator:
     """JAX representation of a component-conditional intrinsic CMD table.
 
+    Tables with radius moments default to a local C2 interpolation with the
+    same positive weights for density and both density-weighted moments.
+
     ``interpolation='bilinear'`` is the historical, exactly local evaluator.
     ``interpolation='log_cubic'`` evaluates a C1 cubic-convolution spline of
     ``log(density)``.  The latter is intended for gradient-based samplers: a
@@ -162,13 +165,15 @@ class CmdPriorEvaluator:
     log_radius_moment_by_component: jnp.ndarray
     log_radius_square_moment_by_component: jnp.ndarray
     component_to_column: jnp.ndarray
-    interpolation: Literal["bilinear", "log_cubic"] = "bilinear"
+    interpolation: Literal["bilinear", "log_cubic", "smooth_linear"] = "bilinear"
     smooth_log_density_by_component: jnp.ndarray | None = None
     smooth_active_by_component: jnp.ndarray | None = None
     smooth_reference_origin: float = 0.0
     smooth_color_origin: float = 0.0
     smooth_reference_step: float = 1.0
     smooth_color_step: float = 1.0
+    smooth_reference_knots: jnp.ndarray | None = None
+    smooth_color_knots: jnp.ndarray | None = None
 
     @classmethod
     def from_table(
@@ -176,7 +181,7 @@ class CmdPriorEvaluator:
         table: CmdPriorTable,
         *,
         n_components: int = 11,
-        interpolation: Literal["bilinear", "log_cubic"] = "bilinear",
+        interpolation: Literal["bilinear", "log_cubic", "smooth_linear"] | None = None,
         log_cubic_floor_relative: float = 1.0e-12,
         log_cubic_padding_cells: int = 3,
     ) -> "CmdPriorEvaluator":
@@ -187,8 +192,13 @@ class CmdPriorEvaluator:
         are finite and flat instead of introducing a non-differentiable hard
         support boundary.  The floor is relative to each component's peak.
         """
-        if interpolation not in {"bilinear", "log_cubic"}:
-            raise ValueError("interpolation must be 'bilinear' or 'log_cubic'")
+        if interpolation is None:
+            interpolation = (
+                "smooth_linear" if table.log_radius_moment_by_component is not None
+                else "bilinear"
+            )
+        if interpolation not in {"bilinear", "log_cubic", "smooth_linear"}:
+            raise ValueError("unknown CMD interpolation")
         if log_cubic_floor_relative <= 0.0 or not np.isfinite(log_cubic_floor_relative):
             raise ValueError("log_cubic_floor_relative must be finite and positive")
         if log_cubic_padding_cells < 3:
@@ -262,6 +272,14 @@ class CmdPriorEvaluator:
             smooth_color_origin=color_origin,
             smooth_reference_step=reference_step,
             smooth_color_step=color_step,
+            smooth_reference_knots=(
+                cls._padded_cmd_knots(reference_centers, table.reference_edges)
+                if interpolation == "smooth_linear" else None
+            ),
+            smooth_color_knots=(
+                cls._padded_cmd_knots(color_centers, table.color_edges)
+                if interpolation == "smooth_linear" else None
+            ),
         )
 
     def density_all_components(
@@ -286,6 +304,10 @@ class CmdPriorEvaluator:
         absolute_color = color - (offsets[:, 1] - offsets[:, 2])
         if self.interpolation == "log_cubic":
             return self._log_cubic_all_components(absolute_reference, absolute_color)
+        if self.interpolation == "smooth_linear":
+            return self._smooth_linear_all_components(
+                absolute_reference, absolute_color, self.density_by_component
+            )
         return self._bilinear_all_components(absolute_reference, absolute_color)
 
     def log_radius_moments_all_components(
@@ -301,9 +323,13 @@ class CmdPriorEvaluator:
             offsets = jnp.broadcast_to(offsets, (self.component_to_column.shape[0], 3))
         absolute_reference = reference_magnitude - offsets[:, 0]
         absolute_color = color - (offsets[:, 1] - offsets[:, 2])
+        interpolate = (
+            self._smooth_linear_all_components
+            if self.interpolation == "smooth_linear" else self._bilinear_all_components
+        )
         return (
-            self._bilinear_all_components(absolute_reference, absolute_color, self.log_radius_moment_by_component),
-            self._bilinear_all_components(absolute_reference, absolute_color, self.log_radius_square_moment_by_component),
+            interpolate(absolute_reference, absolute_color, self.log_radius_moment_by_component),
+            interpolate(absolute_reference, absolute_color, self.log_radius_square_moment_by_component),
         )
 
     def theta_star_log_density_all_components(
@@ -339,6 +365,58 @@ class CmdPriorEvaluator:
         value = jnp.exp(-0.5 * z**2) / (sigma * jnp.sqrt(2.0 * jnp.pi))
         valid = (density > 0.0) & (theta_star_mas > 0.0) & (ds_kpc > 0.0)
         return jnp.where(valid & jnp.isfinite(value), value, 0.0)
+
+    @staticmethod
+    def _padded_cmd_knots(centers, edges):
+        # Place the inner zero knots so rounding ends at the bin edges.
+        left = (4.0 * edges[0] + centers[0]) / 5.0
+        right = (4.0 * edges[-1] + centers[-1]) / 5.0
+        return jnp.asarray(np.concatenate((
+            [2 * left - centers[0], left], centers, [right, 2 * right - centers[-1]],
+        )))
+
+    @staticmethod
+    def _smooth_linear_weights(knots, value):
+        value = jnp.clip(value, knots[0], knots[-1])
+        right = jnp.clip(jnp.searchsorted(knots, value, side="right"), 1, len(knots) - 1)
+        indices = right[:, None] + jnp.arange(-2, 2)
+        spacing = jnp.diff(knots)
+        before, width, after = (
+            spacing[jnp.clip(indices[:, i], 0, len(spacing) - 1)] for i in range(3)
+        )
+        x = value - knots[right - 1]
+
+        def rounded_hinge(distance, half_width):
+            # Correct the linear interpolant by convolving its hinge with
+            # a unit-mass parabolic kernel. The correction vanishes outside
+            # the window, and matches the first two derivatives at its edges.
+            u = jnp.minimum(distance / half_width, 1.0)
+            return half_width * (1.0 - u) ** 3 * (3.0 + u) / 16.0
+
+        left_correction = rounded_hinge(x, 0.25 * jnp.minimum(before, width))
+        right_correction = rounded_hinge(width - x, 0.25 * jnp.minimum(width, after))
+        t = x / width
+        weights = jnp.stack((
+            left_correction / before,
+            1.0 - t - left_correction * (1.0 / before + 1.0 / width) + right_correction / width,
+            t + left_correction / width - right_correction * (1.0 / width + 1.0 / after),
+            right_correction / after,
+        ), axis=-1)
+        # The first and last two knots have zero table values.
+        active = (indices >= 2) & (indices < len(knots) - 2)
+        return indices - 2, jnp.where(active, weights, 0.0)
+
+    def _smooth_linear_all_components(self, reference, color, values):
+        rows, row_weights = self._smooth_linear_weights(self.smooth_reference_knots, reference)
+        cols, col_weights = self._smooth_linear_weights(self.smooth_color_knots, color)
+        components = self.component_to_column
+        cell_values = values[
+            jnp.maximum(components, 0)[:, None, None],
+            jnp.clip(rows, 0, values.shape[1] - 1)[:, :, None],
+            jnp.clip(cols, 0, values.shape[2] - 1)[:, None, :],
+        ]
+        result = jnp.einsum("nij,ni,nj->n", cell_values, row_weights, col_weights)
+        return jnp.where(components >= 0, result, 0.0)
 
     def _bilinear_all_components(
         self,

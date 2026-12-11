@@ -458,3 +458,53 @@ def test_jax_tail_uses_noncontiguous_positive_bins_like_numpy() -> None:
     evaluate = jax.jit(lambda value: jax_tail(value, jnp.asarray(x), jnp.asarray(y)))
     for value in (-0.5, 6.5):
         assert float(evaluate(value)) == pytest.approx(numpy_tail(value, x, y), rel=3e-5)
+
+
+def test_radius_cmd_default_has_continuous_force_on_nonuniform_grid():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    # Sharp change in radius moments and a genuinely empty CMD cell.
+    table_density = np.array([[[1., 2.], [3., 1.], [0., 5.]]])
+    mean = np.array([[[0.1, 0.2], [0.5, 0.6], [0., 0.8]]])
+    table = CmdPriorTable(
+        coordinates=CmdCoordinates(reference_band="Imag", blue_band="Vmag", red_band="Imag"),
+        reference_edges=np.array([0., 1., 2., 4.]),
+        color_edges=np.array([0., 1., 2.5]),
+        density_by_component=table_density,
+        log_radius_moment_by_component=table_density * mean,
+        log_radius_square_moment_by_component=table_density * (mean**2 + 0.01),
+    )
+    cmd = table.evaluator()
+    legacy = table.evaluator(interpolation="bilinear")
+    assert cmd.interpolation == "smooth_linear"
+    offsets = jnp.zeros(3)
+
+    def at_point(evaluator, point):
+        ref, color = point
+        density = evaluator.density_all_components(ref, color, offsets)[0]
+        first, second = evaluator.log_radius_moments_all_components(ref, color, offsets)
+        return jnp.array([density, first[0], second[0]])
+
+    point = jnp.array([1.5, 0.9])
+    displacement = jnp.array([1e-4, 0.])
+    jac = jax.jit(jax.jacfwd(lambda p: at_point(cmd, p)))
+    assert np.max(np.abs(jac(point - displacement) - jac(point + displacement))) < 0.02
+    legacy_jac = jax.jacfwd(lambda p: at_point(legacy, p))
+    assert np.max(np.abs(legacy_jac(point - displacement) - legacy_jac(point + displacement))) > 1.
+    fd = (at_point(cmd, point + displacement) - at_point(cmd, point - displacement)) / 2e-4
+    np.testing.assert_allclose(jac(point)[:, 0], fd, atol=2e-3)
+    midcell = jnp.array([1., 1.125])
+    np.testing.assert_allclose(at_point(cmd, midcell), at_point(legacy, midcell), atol=1e-6)
+    assert float(at_point(cmd, jnp.array([-2., 1.]))[0]) == 0.
+    assert float(at_point(cmd, jnp.array([-1e-4, 1.]))[0]) == 0.
+    assert float(at_point(cmd, jnp.array([4.0001, 1.]))[0]) == 0.
+
+    refs, colors = jnp.meshgrid(jnp.linspace(-1., 5., 41), jnp.linspace(-1., 3.5, 41))
+    probes = jnp.stack((refs.ravel(), colors.ravel()), axis=-1)
+    density, first, second = np.asarray(
+        jax.jit(jax.vmap(lambda p: at_point(cmd, p)))(probes)
+    ).T
+    positive = density > 0.
+    assert np.all(density >= 0.)
+    assert np.min(second[positive]/density[positive] - (first[positive]/density[positive])**2) > 0.00999

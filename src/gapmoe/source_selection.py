@@ -814,7 +814,7 @@ class CmdPriorTable:
     def evaluator(
         self,
         *,
-        interpolation: str = "bilinear",
+        interpolation: str | None = None,
         log_cubic_floor_relative: float = 1.0e-12,
         log_cubic_padding_cells: int = 3,
     ):
@@ -822,6 +822,8 @@ class CmdPriorTable:
 
         ``log_cubic`` is a finite, C1 interpolation of log CMD density for
         gradient-based inference; ``bilinear`` preserves legacy behaviour.
+        Tables with radius moments default to ``smooth_linear``, which uses
+        the same differentiable weights for density and radius moments.
         """
 
         from gapmoe.density.histogram_backend import CmdPriorEvaluator
