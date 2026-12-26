@@ -269,6 +269,10 @@ class Model:
             remnant=int(remnant),
             binary=int(binary),
         )
+        self._lens_generator = None
+        self._single_luminous = not (remnant or binary)
+        if isinstance(backend, Histogram) and backend.pre_run.cmd_prior_path is not None:
+            self._lens_generator = json.loads(backend.pre_run.manifest_path.read_text()).get("generator")
         self.physical = physical
         self.source = source
         self.isochrone = source
@@ -333,9 +337,21 @@ class Model:
             theta_star_mas=theta_star_mas,
         )
 
-    def log_joint_density(self, theta, *, magnitudes, context=None, theta_star_mas=None):
+    def log_joint_density(self, theta, *, magnitudes, context=None, theta_star_mas=None, lens=None):
+        """Joint source CMD and optional component-conditioned lens photometry."""
+        if lens is not None:
+            if not self._single_luminous:
+                raise ValueError("lens light requires remnant=0 and binary=0")
+            if self._lens_generator != "genulens" or self.source is None:
+                raise ValueError("lens light requires a genulens histogram prepared with source_bands")
+            if self.source.color_bands != lens.population.bands:
+                raise ValueError("lens and source must use the same blue and red bands")
+            if any(getattr(self.param_type, key, False) for key in
+                   ("marginalizes_distance", "uses_theta_mu_physical", "uses_mu_physical")):
+                raise ValueError("lens light requires explicit mass, distances and motion")
         return self._model.log_joint_density(
             theta,
+            lens=lens,
             magnitudes=magnitudes,
             context=context,
             theta_star_mas=theta_star_mas,

@@ -995,6 +995,7 @@ class HistogramDensity:
         color: float,
         magnitude_offsets: jnp.ndarray,
         source_component_factor: jnp.ndarray | None = None,
+        lens_component_factor: jnp.ndarray | None = None,
     ) -> jnp.ndarray:
         """Joint density in event variables and apparent CMD coordinates.
 
@@ -1024,13 +1025,30 @@ class HistogramDensity:
             jnp.zeros_like(group_values),
         )
         phi = jnp.arctan2(mu_E, mu_N)
-        joint = self._mass_motion_density(ML, DL, DS, mu, group_weights, phi)
+        if lens_component_factor is None:
+            joint = self._mass_motion_density(ML, DL, DS, mu, group_weights, phi)
+        else:
+            if self.murel.joint is None or tuple(self.component_names) != COMPONENT_NAMES:
+                raise ValueError("lens light requires genulens joint motion and component order")
+            weights = self._joint_weights(
+                ML, DL, DS, mu, group_weights, lens_factor=lens_component_factor
+            )
+            joint = polar_density(weights, phi, jnp)
         p_dl = self.distance.lens_pdf_given_source(DL, DS)
         value = 1000.0 * p_dl * source_density * joint / jnp.where(mu > 0, mu, 1)
         valid = (ML > 0.0) & (DL > 0.0) & (mu > 0.0) & (DS > DL) & (self.distance.source_norm > 0.0)
         return jnp.where(valid, value, 0.0)
 
-    def log_cmd_joint_density(self, *args, **kwargs) -> jnp.ndarray:
+    def log_cmd_joint_density(self, *args, lens_log_density=None, **kwargs) -> jnp.ndarray:
+        if lens_log_density is not None:
+            from jax.scipy.special import logsumexp
+
+            # Keep component probabilities in log space even for faint tails.
+            def component(mask):
+                return self.cmd_joint_density(*args, lens_component_factor=mask, **kwargs)
+            p = vmap(component)(jnp.eye(len(COMPONENT_NAMES)))
+            terms = jnp.log(jnp.where(p > 0, p, 1.)) + lens_log_density
+            return logsumexp(jnp.where(p > 0, terms, -jnp.inf))
         density = self.cmd_joint_density(*args, **kwargs)
         return jnp.where(density > 0.0, jnp.log(density), -jnp.inf)
 
@@ -1173,10 +1191,12 @@ class HistogramDensity:
             motion = speed * direction
         return self.mass_density_given_dl(mass, dl) * motion
 
-    def _joint_weights(self, mass, dl, ds, mu, groups, *, radial_only=False):
+    def _joint_weights(self, mass, dl, ds, mu, groups, *, radial_only=False, lens_factor=None):
         lens = self.distance.component_fractions(dl)
         if mass is not None:
             lens = lens * self.mass.density_given_component(mass)
+        if lens_factor is not None:
+            lens = lens * lens_factor
         return self.murel.joint_weights(dl, ds, mu, lens, groups, radial_only=radial_only)
 
     def sample_direction_given_mass(self, mass, dl, ds, mu, uniform):

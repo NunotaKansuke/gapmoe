@@ -272,6 +272,7 @@ class EventPrior5D:
         color: Any,
         theta_star_mas: Any | None = None,
         context: Context = None,
+        lens: Any = None,
     ):
         """Evaluate the joint event and source-photometry density."""
 
@@ -287,6 +288,10 @@ class EventPrior5D:
                     ds_kpc=ds,
                 )
             )
+        options = {}
+        if lens is not None:
+            lens_offsets = self.source_prior.offset_calculator(dl, context)
+            options["lens_log_density"] = lens.component_log_density(ml, lens_offsets)
         value = self.density.log_cmd_joint_density(
             ml,
             dl,
@@ -298,6 +303,7 @@ class EventPrior5D:
             color=color,
             magnitude_offsets=offsets,
             source_component_factor=source_component_factor,
+            **options,
         )
         if self.include_event_rate and not getattr(self.density, "event_rate_included", False):
             value = value + log_event_rate_backend(ml, dl, ds, jnp.hypot(mu_n, mu_e))

@@ -157,3 +157,68 @@ For source fluxes in microjanskys use the band-specific Vega zero points::
 Use apparent fluxes and specify the sightline extinction separately on the
 gapmoe model. Previously saved tables retain the model that generated them.
 Prepare a new directory to use Roman2024 and the native component quadrature.
+
+Luminous Roman lenses
+------------------------
+
+Use a genulens histogram with joint motion and source_bands. Build the
+population once outside JIT. The covariance below is illustrative intrinsic
+scatter in squared magnitudes. Exclude noise in the image likelihood.
+
+.. code-block:: python
+
+    import gapmoe
+
+    population = gapmoe.LensPopulation.from_genulens(
+        ("F062mag", "F213mag"),
+        covariance=[[0.0025, 0.0], [0.0, 0.0025]],
+    )
+
+    def stellar_prior(theta, context, source_mags, host_mags, theta_star_mas, q):
+        return galaxy.log_joint_density(
+            theta, context=context, magnitudes=source_mags,
+            theta_star_mas=theta_star_mas,
+            lens=population.photometry(host_mags, mass_ratio=q),
+        )
+
+Use a gapmoe.Model with explicit distance and motion coordinates. Supply
+apparent magnitudes keyed by band. Source and host share the model dust
+law at their respective distances. The density uses two source magnitudes,
+two host magnitudes and log angular source radius when supplied. Include
+the Jacobian if sampling other coordinates. Apply this joint prior once.
+
+The primary is a luminous star. A dark planetary companion contributes
+to total gravitational mass. The mass function uses total mass and
+photometry uses total mass divided by (1+q). Use remnant=0 and binary=0.
+This model excludes compact remnants and luminous companions.
+
+The genulens age and metallicity distribution for sources serves as a
+proxy for hosts in each Galactic component, using the thick disk for
+the halo. The lower host limit is 0.10 solar masses. The upper limit
+is the largest present stellar mass in each component of Roman2024,
+e.g. 0.899 for the thick disk, 1.137 for the bar and 7.224 for the
+youngest disk. The histogram can further restrict the available masses.
+Its turnoff prescription is an approximation to the surviving mass
+function. We do not replace it with a mass-loss or remnant model.
+
+For each age and metallicity, genulens integrates the IMF between
+isochrone knots over the table within 0.09 to 100 initial solar masses.
+We drop the terminal label-9 interval and preserve each track's total
+probability. A compact triweight kernel in natural log present mass
+(half-width log_mass_width=0.01) estimates the relative weights of
+the branches. All branches are normalized together at fixed mass and
+component, leaving the histogram to supply the mass density once.
+The bandwidth is a modeling choice. Check sensitivity near turnoffs.
+
+* For labels 0 and 1 the magnitudes follow the single-valued track.
+  The kernel smooths its weighted cumulative mass distribution.
+  By default each metallicity node retains its probability over a
+  midpoint cell. Linear magnitude interpolation shrinks to the node
+  when an adjacent track ends. Gaussian scatter is integrated along
+  the segment. Use metallicity="discrete" for point masses.
+* Later stages retain individual weighted magnitudes at the original
+  metallicity nodes. This preserves multiple luminosities at one
+  present mass. Within each initial-mass interval the IMF quadrature
+  (subdivisions=16) is refined by local linear interpolation where
+  mass or magnitudes change rapidly. Increase subdivisions to check
+  resolution, particularly for small intrinsic scatter.

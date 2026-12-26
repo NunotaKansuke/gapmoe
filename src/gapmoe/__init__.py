@@ -1,6 +1,7 @@
 """gapmoe public API."""
 
 __all__ = [
+    "LensPopulation",
     "StellarModel",
     "IsochroneSampleGrid",
     "ThetaStarEstimate",
@@ -21,6 +22,9 @@ __all__ = [
 
 
 def __getattr__(name):
+    if name == "LensPopulation":
+        from .lens_population import LensPopulation
+        return LensPopulation
     if name in {"StellarModel", "ThetaStarEstimate", "theta_star_from_cmd"}:
         from . import source_star
         return getattr(source_star, name)

@@ -280,6 +280,7 @@ class GalaxyModel:
         magnitudes: Mapping[str, Any],
         theta_star_mas: Any | None = None,
         context: Context = None,
+        lens: Any = None,
     ):
         """Evaluate the joint event and source-photometry density."""
 
@@ -294,6 +295,7 @@ class GalaxyModel:
             reference_magnitude=reference_magnitude,
             color=color,
             theta_star_mas=theta_star_mas,
+            lens=lens,
             context=context,
         )
 

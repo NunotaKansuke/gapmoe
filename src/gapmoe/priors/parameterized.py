@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import inspect
 from typing import Any, Mapping
 
@@ -59,6 +59,7 @@ class _PhysicalDensityView:
     proposal: _IntegrationProposal | None = None
     direction_phi: Any = None
     source_group_qmc: bool = False
+    lens: Any = None
 
     @property
     def _prior(self):
@@ -76,6 +77,7 @@ class _PhysicalDensityView:
                 magnitudes=self.magnitudes,
                 theta_star_mas=self.theta_star_mas,
                 context=self.context,
+                **({"lens": self.lens} if self.lens is not None else {}),
             )
         else:
             value = self.galaxy.log_density(
@@ -400,9 +402,15 @@ class ParameterizedGalaxyModel:
         return jnp.isfinite(value)
 
     def log_joint_density(
-        self, theta, *, magnitudes, context=None, theta_star_mas=None
+        self, theta, *, magnitudes, context=None, theta_star_mas=None, lens=None
     ):
         self._prepare_integration(magnitudes)
+        if lens is not None:
+            view = self._view(magnitudes, joint=True, context=context, theta_star_mas=theta_star_mas)
+            engine = _ParameterizedJaxEngine(
+                replace(view, lens=lens), param_type=self.param_type, include_event_rate=False
+            )
+            return engine.log_prob(theta, context=context)
         evaluator = self._compiled_evaluator(
             joint=True,
             has_context=context is not None,
