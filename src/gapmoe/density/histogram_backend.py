@@ -995,7 +995,7 @@ class HistogramDensity:
         color: float,
         magnitude_offsets: jnp.ndarray,
         source_component_factor: jnp.ndarray | None = None,
-        lens_component_factor: jnp.ndarray | None = None,
+        per_lens_component: bool = False,
     ) -> jnp.ndarray:
         """Joint density in event variables and apparent CMD coordinates.
 
@@ -1021,19 +1021,22 @@ class HistogramDensity:
         group_values = jnp.asarray(SOURCE_GROUP_MATRIX) @ component_values
         group_weights = jnp.where(
             source_density > 0.0,
-            group_values / source_density,
+            group_values / jnp.where(source_density > 0, source_density, 1.),
             jnp.zeros_like(group_values),
         )
         phi = jnp.arctan2(mu_E, mu_N)
-        if lens_component_factor is None:
+        if not per_lens_component:
             joint = self._mass_motion_density(ML, DL, DS, mu, group_weights, phi)
         else:
             if self.murel.joint is None or tuple(self.component_names) != COMPONENT_NAMES:
                 raise ValueError("lens light requires genulens joint motion and component order")
-            weights = self._joint_weights(
-                ML, DL, DS, mu, group_weights, lens_factor=lens_component_factor
-            )
-            joint = polar_density(weights, phi, jnp)
+            # Keep the lens index until light and motion have been paired.
+            # The ordinary and photometric paths use identical total-mass weights.
+            def motion(lens):
+                w = self.murel.joint_weights(DL, DS, mu, lens, group_weights)
+                return polar_density(w, phi, jnp)
+
+            joint = vmap(motion)(jnp.diag(self._lens_weights(ML, DL)))
         p_dl = self.distance.lens_pdf_given_source(DL, DS)
         value = 1000.0 * p_dl * source_density * joint / jnp.where(mu > 0, mu, 1)
         valid = (ML > 0.0) & (DL > 0.0) & (mu > 0.0) & (DS > DL) & (self.distance.source_norm > 0.0)
@@ -1043,10 +1046,7 @@ class HistogramDensity:
         if lens_log_density is not None:
             from jax.scipy.special import logsumexp
 
-            # Keep component probabilities in log space even for faint tails.
-            def component(mask):
-                return self.cmd_joint_density(*args, lens_component_factor=mask, **kwargs)
-            p = vmap(component)(jnp.eye(len(COMPONENT_NAMES)))
+            p = self.cmd_joint_density(*args, per_lens_component=True, **kwargs)
             terms = jnp.log(jnp.where(p > 0, p, 1.)) + lens_log_density
             return logsumexp(jnp.where(p > 0, terms, -jnp.inf))
         density = self.cmd_joint_density(*args, **kwargs)
@@ -1191,12 +1191,12 @@ class HistogramDensity:
             motion = speed * direction
         return self.mass_density_given_dl(mass, dl) * motion
 
-    def _joint_weights(self, mass, dl, ds, mu, groups, *, radial_only=False, lens_factor=None):
-        lens = self.distance.component_fractions(dl)
-        if mass is not None:
-            lens = lens * self.mass.density_given_component(mass)
-        if lens_factor is not None:
-            lens = lens * lens_factor
+    def _lens_weights(self, mass, dl):
+        fractions = self.distance.component_fractions(dl)
+        return fractions if mass is None else fractions * self.mass.density_given_component(mass)
+
+    def _joint_weights(self, mass, dl, ds, mu, groups, *, radial_only=False):
+        lens = self._lens_weights(mass, dl)
         return self.murel.joint_weights(dl, ds, mu, lens, groups, radial_only=radial_only)
 
     def sample_direction_given_mass(self, mass, dl, ds, mu, uniform):

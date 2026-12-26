@@ -38,7 +38,9 @@ def test_conditioning_and_gradients(population):
         assert np.isneginf(population.log_density(m, jnp.zeros(2))).all()
     with pytest.raises(ValueError):
         population.photometry({"Imag": 1.0})
-    light = population.photometry({"F062mag": 26.4, "F213mag": 21.8}, mass_ratio=0.1)
+    light = population.photometry(
+        {"F062mag": 26.4, "F213mag": 21.8}, mass_ratio=0.1, modeled_only=True
+    )
     np.testing.assert_allclose(
         light.component_log_density(1.1 * x, jnp.array([15.0, 16.0, 15.0])),
         p,
@@ -61,7 +63,7 @@ def test_metallicity_probability_conserved():
 
 def test_track_uses_present_mass_and_joint_weights():
     mass = np.exp(np.linspace(-2.5, 0.0, 300))
-    grid = np.linspace(-2.3, -0.2, 17)
+    grid = np.linspace(-2.6, 0.1, 2701)
     values = _track(
         grid,
         mass,
@@ -69,9 +71,18 @@ def test_track_uses_present_mass_and_joint_weights():
         np.ones(300),
         0.01,
     )
-    np.testing.assert_allclose(values[:, 0], grid)
-    np.testing.assert_allclose(values[:, 1], 2 * grid)
-    np.testing.assert_allclose(values[:, 2], 1 / np.log(mass[1] / mass[0]))
+    np.testing.assert_allclose(values[100:-100, 0], grid[100:-100])
+    np.testing.assert_allclose(values[100:-100, 1], 2 * grid[100:-100])
+
+    # Convolve the uniform log-mass interval analytically, including its ends.
+    def cdf(u):
+        u = np.clip(u, -1.0, 1.0)
+        return 0.5 + 35 / 32 * (u - u**3 + 3 * u**5 / 5 - u**7 / 7)
+
+    step = np.log(mass[1] / mass[0])
+    lo, hi = np.log(mass[[0, -1]]) + np.array([-0.5, 0.5]) * step
+    expected = (cdf((grid - lo) / 0.01) - cdf((grid - hi) / 0.01)) / step
+    np.testing.assert_allclose(values[:, 2], expected, atol=0.2)
 
 
 def test_motion_and_light_share_lens_index():
@@ -236,3 +247,97 @@ def test_refinement_conserves_probability_and_does_not_bridge_knots():
         subset = data[data[:, 3] == y]
         assert subset[:, 1].sum() == pytest.approx(prob)
         assert np.average(subset[:, 2], weights=subset[:, 1]) == pytest.approx(mean)
+
+
+def test_quadrature_probability_and_turnoff_continuity(population):
+    from scipy.interpolate import PPoly
+
+    p = population
+    # Both branches use normalized photometric kernels. Integrate their
+    # mass weights separately, including the entire compact kernel.
+    ms = PPoly(p._coefficients, p._grid).integrate(p._grid[0], p._grid[-1])[:, 2]
+    total = (ms[p._indices[:, :, 0]] * p._weights).sum(axis=1)
+    for i, (start, stop) in enumerate(zip(p._starts[:-1], p._starts[1:])):
+        total[i] += p._evolved[start:stop, 1].sum()
+    np.testing.assert_allclose(total, 1.0, atol=1e-9)
+
+    for i, m, b in [
+        (7, 0.899, [1.79612866, -0.08490205]),
+        (8, 1.137, [3.05785952, 1.12808007]),
+    ]:
+        light = p.photometry(dict(zip(p.bands, b)), modeled_only=True)
+
+        def f(x):
+            return light.component_log_density(x, jnp.zeros(3))[i]
+
+        h = 1e-6
+        left, g = jax.value_and_grad(f)(m - h)
+        right, k = jax.value_and_grad(f)(m + h)
+        assert np.isfinite([left, right, g, k]).all()
+        assert abs(float(right - left)) < 0.02
+        np.testing.assert_allclose(g, k, rtol=0.02, atol=0.1)
+
+
+def test_coverage_and_explicit_outside_model(population):
+    from dataclasses import replace
+
+    p = population
+    with pytest.raises(ValueError, match="outside"):
+        p.photometry(dict.fromkeys(p.bands, 20.0))
+
+    # Normalized synthetic control, not a proposed brown dwarf prior.
+    def outside(mass, mags):
+        return jnp.full(11, -jnp.log(2 * jnp.pi) - 0.5 * jnp.sum(mags**2))
+
+    complete = replace(p, _outside=outside)
+    np.testing.assert_array_equal(p.unmodeled_probability(0.35), np.zeros(11))
+    np.testing.assert_array_equal(p.unmodeled_probability(0.05), np.ones(11))
+    np.testing.assert_array_equal(complete.unmodeled_probability(0.05), np.zeros(11))
+    b = jnp.array([1.0, 2.0])
+    for mass in (0.05, 10.0):
+        np.testing.assert_allclose(complete.log_density(mass, b), outside(mass, b))
+    evaluate = jax.jit(complete.log_density)
+    for mass in (0.09, 0.35, 0.899, 1.137, 2.5):
+        missing = p.unmodeled_probability(mass)
+        expected = jnp.exp(p.log_density(mass, b)) + missing * jnp.exp(outside(mass, b))
+        np.testing.assert_allclose(
+            jnp.exp(evaluate(mass, b)), expected, atol=1e-6, rtol=1e-4
+        )
+
+
+def test_marginal_recovery_across_low_mass_edge(population):
+    # Integrate the measured photometry branch. With the unmodeled
+    # outcome the conditional measure must have unit mass for every component.
+    p = population
+    mass = 0.09
+    from scipy.interpolate import PPoly
+
+    centers = PPoly(p._coefficients, p._grid)(np.log(mass))[:, :2]
+    x, y = [np.arange(min(m) - 0.4, max(m) + 0.4, 0.04) for m in centers.T]
+    points = np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
+    batch = jax.jit(jax.vmap(lambda b: jnp.exp(p.log_density(mass, b))))
+    integral = (
+        sum(np.asarray(batch(a)).sum(axis=0) for a in np.array_split(points, 64))
+        * 0.04**2
+    )
+    missing = p.unmodeled_probability(mass)
+    assert np.all((missing > 0) & (missing < 1))
+    np.testing.assert_allclose(integral + missing, 1.0, atol=5e-5)
+
+    # Fill the uncovered fraction with an independently normalized Gaussian.
+    # Integrating over magnitudes alone now recovers the entire prior.
+    from dataclasses import replace
+
+    def outside(m, b):
+        r = (b - centers.mean(axis=0)) / 0.05
+        return jnp.full(11, -np.log(2 * np.pi * 0.05**2) - 0.5 * jnp.dot(r, r))
+
+    full = replace(p, _outside=outside)
+
+    def density(b):
+        light = full.photometry(dict(zip(p.bands, b)), mass_ratio=0.2)
+        return jnp.exp(light.component_log_density(1.2 * mass, jnp.zeros(3)))
+
+    batch = jax.jit(jax.vmap(density))
+    total = sum(np.asarray(batch(a)).sum(axis=0) for a in np.array_split(points, 64))
+    np.testing.assert_allclose(total * 0.04**2, 1.0, atol=5e-5)

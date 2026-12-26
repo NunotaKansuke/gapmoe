@@ -338,7 +338,11 @@ class Model:
         )
 
     def log_joint_density(self, theta, *, magnitudes, context=None, theta_star_mas=None, lens=None):
-        """Joint source CMD and optional component-conditioned lens photometry."""
+        """Joint event and source CMD density.
+
+        Lens photometry is conditional on host mass and Galactic component.
+        The histogram always supplies the total lens mass prior.
+        """
         if lens is not None:
             if not self._single_luminous:
                 raise ValueError("lens light requires remnant=0 and binary=0")

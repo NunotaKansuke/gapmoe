@@ -178,7 +178,7 @@ scatter in squared magnitudes. Exclude noise in the image likelihood.
         return galaxy.log_joint_density(
             theta, context=context, magnitudes=source_mags,
             theta_star_mas=theta_star_mas,
-            lens=population.photometry(host_mags, mass_ratio=q),
+            lens=population.photometry(host_mags, mass_ratio=q, modeled_only=True),
         )
 
 Use a gapmoe.Model with explicit distance and motion coordinates. Supply
@@ -187,28 +187,42 @@ law at their respective distances. The density uses two source magnitudes,
 two host magnitudes and log angular source radius when supplied. Include
 the Jacobian if sampling other coordinates. Apply this joint prior once.
 
-The primary is a luminous star. A dark planetary companion contributes
-to total gravitational mass. The mass function uses total mass and
-photometry uses total mass divided by (1+q). Use remnant=0 and binary=0.
-This model excludes compact remnants and luminous companions.
+The Galactic model always evaluates ``mass.dat`` at total mass. For a
+dark planet with mass ratio q, the photometry uses host mass equal to
+total mass divided by (1+q). This is a conditional prediction, so it
+introduces no mass Jacobian. Use remnant=0 and binary=0.
 
-The genulens age and metallicity distribution for sources serves as a
-proxy for hosts in each Galactic component, using the thick disk for
-the halo. The lower host limit is 0.10 solar masses. The upper limit
-is the largest present stellar mass in each component of Roman2024,
-e.g. 0.899 for the thick disk, 1.137 for the bar and 7.224 for the
-youngest disk. The histogram can further restrict the available masses.
-Its turnoff prescription is an approximation to the surviving mass
-function. We do not replace it with a mass-loss or remnant model.
+**Coverage matters.** The example explicitly fits the part of the
+population for which the table predicts two magnitudes. It can exclude
+low-mass hosts or particular Galactic components. Do not use this
+restriction for a complete population analysis. Without lens photometry
+omit ``lens`` entirely, including for a source-only analysis.
 
+For each positive host mass and Galactic component, the integral of
+``exp(population.log_density(mass, absolute_mags))`` over both magnitudes
+plus ``population.unmodeled_probability(mass)`` equals one. Missing
+predictions are neither dark lenses nor nondetections. The split near
+each table edge uses the integrated triweight kernel over one bandwidth
+on each side of the effective endpoint. It describes table coverage,
+not a calibrated physical fraction.
+
+For a complete light prior, pass ``outside=logpdf`` to
+``LensPopulation.from_genulens`` and omit ``modeled_only``.
+The JAX function ``logpdf(host_mass, absolute_mags)`` must return eleven
+normalized log densities per two magnitudes in the same component and
+band order. It must be defined even in the overlap. The additional
+model carries the uncovered weight. Marginalizing the two magnitudes
+then recovers the original Galactic density. No low-mass extrapolation
+is supplied.
+
+The genulens source age and metallicity distributions serve as proxies
+for hosts within each component, using the thick disk for the halo.
 For each age and metallicity, genulens integrates the IMF between
-isochrone knots over the table within 0.09 to 100 initial solar masses.
-We drop the terminal label-9 interval and preserve each track's total
-probability. A compact triweight kernel in natural log present mass
-(half-width log_mass_width=0.01) estimates the relative weights of
-the branches. All branches are normalized together at fixed mass and
-component, leaving the histogram to supply the mass density once.
-The bandwidth is a modeling choice. Check sensitivity near turnoffs.
+isochrone knots within 0.09 to 100 initial solar masses. We drop the
+terminal label-9 interval and preserve each track's total probability.
+A compact triweight kernel smooths natural log present mass across
+track endpoints (default half-width 0.01). Check bandwidth sensitivity
+near turnoffs.
 
 * For labels 0 and 1 the magnitudes follow the single-valued track.
   The kernel smooths its weighted cumulative mass distribution.
@@ -222,3 +236,55 @@ The bandwidth is a modeling choice. Check sensitivity near turnoffs.
   (subdivisions=16) is refined by local linear interpolation where
   mass or magnitudes change rapidly. Increase subdivisions to check
   resolution, particularly for small intrinsic scatter.
+
+Low-mass lens light in Roman bands
+-----------------------------------
+
+To extend host light below the PARSEC limit, opt in when building
+the population. The Galactic mass distribution and source model
+are unchanged.
+
+.. code-block:: python
+
+    from gapmoe import LensPopulation
+
+    hosts = LensPopulation.from_genulens(
+        ("F062mag", "F213mag"),
+        covariance=[[0.0025, 0.0], [0.0, 0.0025]],
+        substellar="sonora",
+    )
+    missing = hosts.unmodeled_probability(0.05)  # one entry per component
+
+This example assumes independent 0.05 mag scatter. The conditional
+distribution uses genulens age and metallicity probabilities for
+surviving low-mass objects. It interpolates magnitudes in log mass
+with PCHIP and linearly in log age and metallicity. It requires common
+coverage of all age and metallicity nodes within a Galactic component.
+
+* When every track reaches 0.08 solar masses, a short PCHIP transition
+  connects it to the first usable PARSEC knot near 0.09 solar masses.
+  There is no overlap to calibrate this interpolation. Relative weights
+  join the fully populated PARSEC grid at 0.10 solar masses.
+* Young populations can have a gap below PARSEC. The 12 Gyr thick disk
+  and its halo proxy exceed the 10 Gyr limit. These regions still require
+  an explicit choice of ``outside`` or ``modeled_only`` as described above.
+  Restricting the fit to modeled objects changes the selected population.
+  Remnants require their own light model.
+
+The bundled table contains synthetic absolute Vega magnitudes in eight
+WFI bands. It uses the cloud-free, solar C/O models of Marley et al. (2021),
+`Sonora Bobcat <https://doi.org/10.5281/zenodo.5063476>`_
+(`CC BY 4.0 <https://creativecommons.org/licenses/by/4.0/>`_),
+at [M/H] = -0.5, 0 and +0.5. The builder integrates
+`species spectra at R=5000 <https://home.strw.leidenuniv.nl/~stolker/species/sonora-bobcat.tgz>`_
+against the mean photon response of the 18
+`Roman WFI detectors <https://roman.gsfc.nasa.gov/science/WFI_Technical.html>`_
+(v8, 2024-03-01). It interpolates magnitudes inside the atmosphere
+grid in log temperature and log gravity and scales the flux using
+the evolutionary radius at 10 pc. Cloud effects and offsets between
+model families are not calibrated.
+
+To rebuild, supply the two archives and the directory containing
+``Roman_effarea_v8_SCA01_20240301.ecsv`` through SCA18::
+
+    python scripts/build_sonora_roman.py sonora.tgz evolution_and_photometery.tar.gz response src/gapmoe/data/sonora_roman.txt

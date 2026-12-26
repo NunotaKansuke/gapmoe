@@ -1,6 +1,8 @@
-"""Photometry conditional on present host mass and Galactic component."""
+"""Roman photometry conditional on host mass and Galactic component."""
 
 from dataclasses import dataclass
+from functools import partial
+from typing import Callable
 
 import jax
 import jax.numpy as jnp
@@ -16,7 +18,7 @@ class LensPopulation:
     """Luminous Roman hosts from the genulens population prescription.
 
     The two bands are ordered blue, red. Covariance is in squared magnitudes.
-    The returned density is conditional on mass, not a second mass function.
+    The Galactic prior supplies the mass distribution.
     """
 
     bands: tuple[str, str]
@@ -24,13 +26,15 @@ class LensPopulation:
     _coefficients: np.ndarray
     _indices: np.ndarray
     _weights: np.ndarray
-    _limits: np.ndarray
     _evolved: np.ndarray
     _starts: np.ndarray
+    _windows: np.ndarray
     _width: int
     _bandwidth: float
     _whitener: np.ndarray
     _log_norm: float
+    _limits: np.ndarray
+    _outside: Callable | None
 
     @classmethod
     def from_genulens(
@@ -41,12 +45,22 @@ class LensPopulation:
         metallicity="continuous",
         log_mass_width=0.01,
         subdivisions=16,
+        outside=None,
+        substellar=None,
     ):
         """Build once outside JIT. Condition on present host mass in solar units.
 
         log_mass_width is the half-width of the compact kernel in natural
         log mass. subdivisions sets the IMF quadrature per initial-mass
         interval. Post-main-sequence points retain discrete metallicities.
+
+        substellar="sonora" adds the cloud-free Bobcat extension where
+        all age and metallicity nodes are covered. The extension includes
+        a short interpolated transition to PARSEC for old populations.
+
+        outside(mass, absolute_magnitudes) may supply a normalized log
+        density per two magnitudes for each of the 11 components where
+        the table is incomplete. No extrapolation is assumed.
 
         'discrete' retains the genulens metallicity nodes. 'continuous'
         spreads each node's probability uniformly over its midpoint cell,
@@ -58,6 +72,10 @@ class LensPopulation:
             raise ValueError("supply two distinct bands in blue, red order")
         if metallicity not in ("discrete", "continuous"):
             raise ValueError("metallicity must be discrete or continuous")
+        if substellar not in (None, "sonora"):
+            raise ValueError("substellar must be None or 'sonora'")
+        if outside is not None and not callable(outside):
+            raise TypeError("outside must be a conditional log density")
         cov = np.asarray(covariance, dtype=float)
         if (
             cov.shape != (2, 2)
@@ -80,9 +98,11 @@ class LensPopulation:
         boundaries = _turnoffs(table)
         generator = genulens.ForwardSourceGenerator.load_table(str(table))
         grid = np.arange(
-            np.log(0.10), np.log(max(v[1] for v in boundaries.values())) + 0.002, 0.002
+            np.log(0.09) - log_mass_width - 0.004,
+            np.log(max(v[1] for v in boundaries.values())) + log_mass_width + 0.004,
+            0.002,
         )
-        tracks, cells, limits, evolved = [], [], [], []
+        tracks, cells, evolved, groups = [], [], [], []
         for component in range(11):
             index = genulens_population_component(component)
             result, weights = generator.component_quadrature(
@@ -99,25 +119,26 @@ class LensPopulation:
             initial = column("M_S_ini")
             age, metal = column("logage_S"), column("MH_S")
             nodes = []
+            groups.append([])
             post = np.zeros(len(rows), dtype=bool)
-            maximum = 0.0
             for t in np.unique(age):
                 zs = np.unique(metal[age == t])
                 start = len(tracks)
                 for k, z in enumerate(zs):
-                    turnoff, upper, end = boundaries[index, round(t, 6), z]
-                    maximum = max(maximum, upper)
+                    turnoff, _, end = boundaries[index, round(t, 6), z]
                     group = (age == t) & (metal == z)
                     alive = group & (initial <= end)
                     weights[alive] *= weights[group].sum() / weights[alive].sum()
                     post |= alive & (initial > turnoff)
                     use = alive & ~post
+                    groups[-1].append(
+                        (t, z, len(tracks), weights[alive].sum(), mass[use].min())
+                    )
                     tracks.append(
                         _track(grid, mass[use], mags[use], weights[use], log_mass_width)
                     )
                     nodes.extend(_cells(start, zs, k, metallicity))
             cells.append(nodes)
-            limits.append(maximum)
             data = _refine(
                 mass[post],
                 weights[post],
@@ -128,50 +149,108 @@ class LensPopulation:
             )
             evolved.append(data[np.argsort(data[:, 0])])
 
-        # A moving window keeps every evolved quadrature point in the kernel.
-        # Pad once at the end, masking entries beyond each component boundary.
-        window = max(_window_size(a[:, 0], log_mass_width) for a in evolved)
-        starts = np.cumsum([0] + list(map(len, evolved))).astype(np.int32)
-        rows = np.vstack([*evolved, np.zeros((window, 4))])
-        # Normalize over age and metallicity *at fixed present mass*.
-        # The total per-component mass PDF comes only from mass.dat.
         values = np.stack(tracks, axis=1)
-        coefficients = PchipInterpolator(grid, values, axis=0).c
         width = max(map(len, cells))
         padded = np.zeros((11, width, 3))
         for i, nodes in enumerate(cells):
             padded[i, : len(nodes)] = nodes
+        # Find the connected interval covered by the actual quadrature,
+        # including the kernel wings. Do not bridge holes in a stellar grid.
+        limits = []
+        for k, data in enumerate(evolved):
+            ms = values[:, padded[k, :, 0].astype(int), 2] @ padded[k, :, 2]
+            active = np.flatnonzero(ms > 0)
+            lower = grid[active[0]]
+            upper = data[-1, 0] + log_mass_width
+            post = data[data[:, 0] > grid[active[-1]], 0]
+            if np.any(np.diff(active) > 1) or np.any(
+                np.diff(np.r_[grid[active[-1]] - log_mass_width, post])
+                >= 2 * log_mass_width
+            ):
+                raise ValueError(
+                    "stellar grid has mass gaps; increase subdivisions or log_mass_width"
+                )
+            limits.append((lower, upper))
+        limits = np.array(limits)[:, None, :]
+        if substellar == "sonora":
+            from .sonora import extend_tracks
+
+            grid, values, limits = extend_tracks(
+                grid, values, groups, limits[:, 0], bands
+            )
+        coefficients = PchipInterpolator(grid, values, axis=0).c
+        # Precompute the full kernel support of each grid interval once.
+        starts = np.cumsum([0] + list(map(len, evolved))).astype(np.int32)
+        windows = np.stack(
+            [np.searchsorted(a[:, 0], grid[:-1] - log_mass_width) for a in evolved],
+            axis=1,
+        )
+        ends = np.stack(
+            [
+                np.searchsorted(a[:, 0], grid[1:] + log_mass_width, side="right")
+                for a in evolved
+            ],
+            axis=1,
+        )
+        window = int((ends - windows).max())
+        rows = np.vstack([*evolved, np.zeros((window, 4))])
         return cls(
             tuple(bands),
             grid,
             coefficients,
             padded[..., :2].astype(np.int32),
             padded[..., 2],
-            np.array(limits),
             rows,
             starts,
+            (windows + starts[:-1]).astype(np.int32),
             window,
             log_mass_width,
             np.linalg.inv(chol),
             float(np.log(2 * np.pi * np.prod(np.diag(chol)))),
+            limits,
+            outside,
         )
 
-    def photometry(self, magnitudes, *, mass_ratio=0.0):
-        """Apparent host magnitudes. mass_ratio is dark companion / host mass."""
+    def photometry(self, magnitudes, *, mass_ratio=0.0, modeled_only=False):
+        """Use apparent host magnitudes and dark companion / host mass ratio.
+
+        Without an outside model, explicitly select the table-covered
+        branch. It excludes unmodeled hosts from a photometric fit.
+        """
         if set(magnitudes) != set(self.bands):
             raise ValueError("lens magnitudes must match the population bands")
+        if self._outside is None and not modeled_only:
+            raise ValueError("supply outside= or explicitly select modeled_only=True")
+        if self._outside is not None and modeled_only:
+            raise ValueError("modeled_only conflicts with outside")
         return _LensLight(
             self, jnp.stack([magnitudes[k] for k in self.bands]), mass_ratio
         )
 
+    def _coverage(self, x):
+        # Integrate the same triweight kernel over the available interval.
+        # Evaluate the short tail directly to avoid cancellation at either end.
+        lo, hi = jnp.moveaxis(jnp.asarray(self._limits), -1, 0)
+        distance = jnp.max(jnp.minimum(x - lo, hi - x), axis=1)
+        u = distance / self._bandwidth - 1
+        t = jnp.maximum((1 - jnp.abs(u)) / 2, 0.0)
+        tail = t**4 * (35 + t * (-84 + t * (70 - 20 * t)))
+        return jnp.where(u < 0, tail, 1 - tail), jnp.where(u < 0, 1 - tail, tail)
+
+    def unmodeled_probability(self, host_mass):
+        """Probability without predicted magnitudes, per Galactic component."""
+        if self._outside is not None:
+            return jnp.zeros(11)
+        return self._coverage(jnp.log(host_mass))[1]
+
     def log_density(self, host_mass, absolute_magnitudes):
-        """Return log densities per dmag_blue dmag_red for 11 lens components."""
+        """Log density per two magnitudes. Its integral is 1 - unmodeled_probability."""
         absolute_magnitudes = jnp.asarray(absolute_magnitudes)
-        x = jnp.log(jnp.clip(host_mass, 0.10, self._limits.max()))
+        x = jnp.log(jnp.where(host_mass > 0, host_mass, 1.0))
         i = jnp.clip(
             jnp.searchsorted(jnp.asarray(self._grid), x) - 1, 0, len(self._grid) - 2
         )
-        dx = x - jnp.asarray(self._grid)[i]
+        dx = jnp.clip(x, self._grid[0], self._grid[-1]) - jnp.asarray(self._grid)[i]
         a, b, c, d = jnp.asarray(self._coefficients)[:, i]
         tracks = ((a * dx + b) * dx + c) * dx + d
         left, right = (tracks[self._indices[..., k]] for k in (0, 1))
@@ -187,23 +266,9 @@ class LensPopulation:
 
         def add_evolved(_):
             data = jnp.asarray(self._evolved)
-            starts = jnp.asarray(self._starts)
             h = self._bandwidth
 
-            def gather(lo, hi):
-                # Lower bound within this component's sorted log masses.
-                def bisect(_, bounds):
-                    a, b = bounds
-                    mid = (a + b) // 2
-                    return jax.lax.cond(
-                        (a < b) & (data[mid, 0] < x - h),
-                        lambda: (mid + 1, b),
-                        lambda: (a, mid),
-                    )
-
-                start, _ = jax.lax.fori_loop(
-                    0, len(self._evolved).bit_length(), bisect, (lo, hi - 1)
-                )
+            def gather(start, hi):
                 block = jax.lax.dynamic_slice_in_dim(data, start, self._width)
                 u = (block[:, 0] - x) / h
                 w = block[:, 1] * (35 / (32 * h)) * jnp.maximum(1 - u**2, 0.0) ** 3
@@ -211,8 +276,10 @@ class LensPopulation:
                 r = (absolute_magnitudes - block[:, 2:]) @ self._whitener.T
                 return w, -0.5 * jnp.sum(r**2, axis=1)
 
-            ew, ek = jax.vmap(gather)(starts[:-1], starts[1:])
-            return _conditional(
+            ew, ek = jax.vmap(gather)(
+                jnp.asarray(self._windows)[i], jnp.asarray(self._starts[1:])
+            )
+            return _mixture(
                 jnp.concatenate((weights, ew), axis=1),
                 jnp.concatenate((kernel, ek), axis=1),
             )
@@ -220,22 +287,31 @@ class LensPopulation:
         logpdf = jax.lax.cond(
             x >= self._evolved[self._starts[:-1], 0].min() - self._bandwidth,
             add_evolved,
-            lambda _: _conditional(weights, kernel),
+            lambda _: _mixture(weights, kernel),
             None,
         )
-        valid = (host_mass >= 0.10) & (host_mass <= self._limits)
-        return jnp.where(valid, logpdf - self._log_norm, -jnp.inf)
+        covered, missing = self._coverage(x)
+        result = _weighted_log(covered, logpdf - self._log_norm)
+        if self._outside is not None:
+            extra = self._outside(host_mass, absolute_magnitudes)
+            result = jnp.logaddexp(result, _weighted_log(missing, extra))
+        return jnp.where(host_mass > 0, result, -jnp.inf)
 
 
-def _conditional(weights, kernel):
+def _weighted_log(weight, logpdf):
+    return jnp.where(
+        weight > 0, logpdf + jnp.log(jnp.where(weight > 0, weight, 1.0)), -jnp.inf
+    )
+
+
+def _mixture(weights, kernel):
     # Keep reverse-mode derivatives finite for unsupported components.
     total = weights.sum(axis=1)
     logits = jnp.log(jnp.where(weights > 0, weights, 1.0)) + kernel
     logits = jnp.where(weights > 0, logits, -jnp.inf)
     value = logsumexp(jnp.where(total[:, None] > 0, logits, 0.0), axis=1)
-    return jnp.where(
-        total > 0, value - jnp.log(jnp.where(total > 0, total, 1.0)), -jnp.inf
-    )
+    value -= jnp.log(jnp.where(total > 0, total, 1.0))
+    return jnp.where(total > 0, value, -jnp.inf)
 
 
 def _refine(mass, weights, mags, n, chol, h):
@@ -263,12 +339,6 @@ def _refine(mass, weights, mags, n, chol, h):
     ] - 0.5
     refined = values[idx] + slope[idx] * offset[:, None]
     return np.column_stack((refined[:, 0], weights[idx] / counts[idx], refined[:, 1:]))
-
-
-def _window_size(x, h):
-    return int(
-        np.max(np.searchsorted(x, x + 2 * h + 1e-5, side="right") - np.arange(len(x)))
-    )
 
 
 def _turnoffs(table):
@@ -306,6 +376,8 @@ def _track(grid, mass, mags, weights, h):
         cdf(np.clip(points, edges[0], edges[-1]))
         - cdf(np.clip(grid, edges[0], edges[-1]))[:, None]
     ) @ (v * (210 / (32 * h)) * u * (1 - u**2) ** 2)
+    # Conserve the original track probability under cubic interpolation.
+    density *= w.sum() / PchipInterpolator(grid, density).integrate(grid[0], grid[-1])
     availability = np.clip((edges[-1] - grid) / h, 0.0, 1.0)
     return np.column_stack(
         [PchipInterpolator(x, means)(np.clip(grid, x[0], x[-1])), density, availability]
@@ -337,6 +409,12 @@ def _cells(start, zs, k, mode):
     return [(idx, start + j, abs(zs[j] - zs[k]) / span) for j in neighbors]
 
 
+# Only observed magnitudes and the companion mass ratio vary during a fit.
+@partial(
+    jax.tree_util.register_dataclass,
+    data_fields=("apparent", "mass_ratio"),
+    meta_fields=("population",),
+)
 @dataclass(frozen=True)
 class _LensLight:
     population: LensPopulation
@@ -347,5 +425,7 @@ class _LensLight:
         # gapmoe offsets are (reference, blue, red).
         q = jnp.asarray(self.mass_ratio)
         mass = total_mass / (1 + jnp.maximum(q, 0.0))
+        # Only the conditional magnitudes depend on host mass. There is
+        # no change of integration variable from total mass to host mass.
         values = self.population.log_density(mass, self.apparent - offsets[1:])
-        return jnp.where(q >= 0, values, -jnp.inf)
+        return jnp.where((q >= 0) & (total_mass > 0), values, -jnp.inf)
