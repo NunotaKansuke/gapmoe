@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 import inspect
 from typing import Any, Mapping
 
@@ -302,7 +302,7 @@ class ParameterizedGalaxyModel:
         return fn
 
     def _view(
-        self, magnitudes=None, *, joint=False, context=None, theta_star_mas=None
+        self, magnitudes=None, *, joint=False, context=None, theta_star_mas=None, lens=None
     ):
         if joint and magnitudes is None:
             raise ValueError("joint source photometry requires magnitudes")
@@ -344,6 +344,7 @@ class ParameterizedGalaxyModel:
             proposal,
             direction_phi,
             source_group_qmc=False,
+            lens=lens,
         )
 
     def _importance_proposal(self):
@@ -353,7 +354,7 @@ class ParameterizedGalaxyModel:
         )
 
     def _jax_engine(
-        self, magnitudes=None, *, joint=False, context=None, theta_star_mas=None
+        self, magnitudes=None, *, joint=False, context=None, theta_star_mas=None, lens=None
     ):
         return _ParameterizedJaxEngine(
             self._view(
@@ -361,6 +362,7 @@ class ParameterizedGalaxyModel:
                 joint=joint,
                 context=context,
                 theta_star_mas=theta_star_mas,
+                lens=lens,
             ),
             param_type=self.param_type,
             include_event_rate=False,
@@ -378,20 +380,9 @@ class ParameterizedGalaxyModel:
 
     def log_density(self, theta, *, context=None, magnitudes=None, theta_star_mas=None):
         self._prepare_integration(magnitudes)
-        evaluator = self._compiled_evaluator(
-            joint=False,
-            has_context=context is not None,
-            has_magnitudes=magnitudes is not None,
-            has_theta_star=theta_star_mas is not None,
+        return self._compiled_evaluator(joint=False)(
+            jnp.asarray(theta), context, magnitudes, theta_star_mas, None
         )
-        args = [jnp.asarray(theta)]
-        if context is not None:
-            args.append(context)
-        if magnitudes is not None:
-            args.append(magnitudes)
-        if theta_star_mas is not None:
-            args.append(theta_star_mas)
-        return evaluator(*args)
 
     def is_valid(self, theta, *, context=None):
         """Return whether a direct parameter transform is physically valid."""
@@ -405,25 +396,9 @@ class ParameterizedGalaxyModel:
         self, theta, *, magnitudes, context=None, theta_star_mas=None, lens=None
     ):
         self._prepare_integration(magnitudes)
-        if lens is not None:
-            view = self._view(magnitudes, joint=True, context=context, theta_star_mas=theta_star_mas)
-            engine = _ParameterizedJaxEngine(
-                replace(view, lens=lens), param_type=self.param_type, include_event_rate=False
-            )
-            return engine.log_prob(theta, context=context)
-        evaluator = self._compiled_evaluator(
-            joint=True,
-            has_context=context is not None,
-            has_magnitudes=True,
-            has_theta_star=theta_star_mas is not None,
+        return self._compiled_evaluator(joint=True)(
+            jnp.asarray(theta), context, magnitudes, theta_star_mas, lens
         )
-        args = [jnp.asarray(theta)]
-        if context is not None:
-            args.append(context)
-        args.append(magnitudes)
-        if theta_star_mas is not None:
-            args.append(theta_star_mas)
-        return evaluator(*args)
 
     def _prepare_integration(self, magnitudes):
         density = (
@@ -442,47 +417,17 @@ class ParameterizedGalaxyModel:
         ):
             self._importance_proposal()
 
-    def _compiled_evaluator(
-        self, *, joint, has_context, has_magnitudes, has_theta_star
-    ):
-        key = (joint, has_context, has_magnitudes, has_theta_star)
-        if key in self._compiled:
-            return self._compiled[key]
+    def _compiled_evaluator(self, *, joint):
+        # JAX specializes on the input tree, including absent optional values.
+        key = ("density", joint)
+        if key not in self._compiled:
+            def evaluate(theta, context, magnitudes, theta_star_mas, lens):
+                return self._jax_engine(
+                    magnitudes, joint=joint, context=context,
+                    theta_star_mas=theta_star_mas, lens=lens,
+                ).log_prob(theta, context=context)
 
-        def evaluate(theta, context, magnitudes, theta_star_mas):
-            return self._jax_engine(
-                magnitudes,
-                joint=joint,
-                context=context,
-                theta_star_mas=theta_star_mas,
-            ).log_prob(theta, context=context)
-
-        def bind(theta, context=None, magnitudes=None, theta_star_mas=None):
-            return evaluate(theta, context, magnitudes, theta_star_mas)
-
-        if has_context and has_magnitudes and has_theta_star:
-            fn = lambda theta, context, magnitudes, theta_star_mas: bind(
-                theta, context, magnitudes, theta_star_mas
-            )
-        elif has_context and has_magnitudes:
-            fn = lambda theta, context, magnitudes: bind(theta, context, magnitudes)
-        elif has_context and has_theta_star:
-            fn = lambda theta, context, theta_star_mas: bind(
-                theta, context, None, theta_star_mas
-            )
-        elif has_magnitudes and has_theta_star:
-            fn = lambda theta, magnitudes, theta_star_mas: bind(
-                theta, None, magnitudes, theta_star_mas
-            )
-        elif has_context:
-            fn = lambda theta, context: bind(theta, context)
-        elif has_magnitudes:
-            fn = lambda theta, magnitudes: bind(theta, None, magnitudes)
-        elif has_theta_star:
-            fn = lambda theta, theta_star_mas: bind(theta, None, None, theta_star_mas)
-        else:
-            fn = lambda theta: bind(theta)
-        self._compiled[key] = jax.jit(fn)
+            self._compiled[key] = jax.jit(evaluate)
         return self._compiled[key]
 
     def log_density_batch(
