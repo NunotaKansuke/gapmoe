@@ -9,6 +9,8 @@ import jax.numpy as jnp
 import numpy as np
 from jax import lax, vmap
 
+from gapmoe._density_interp import foreground_integral, interpolate, positive_bounds
+
 from .joint_motion import NA, angular_weights, polar_density
 
 from gapmoe.density.histogram_tables import COMPONENT_NAMES, SOURCE_GROUP_BY_COMPONENT, SOURCE_GROUP_NAMES, HistogramTables
@@ -33,14 +35,12 @@ class MassHistogram:
         )
 
     def density_given_component(self, mass: float) -> jnp.ndarray:
-        log_mass = jnp.log10(mass)
-        values = jnp.array(
-            [
-                _interp_mass_tail(log_mass, self.log_mass, self.pdf_mass_by_component[:, i])
-                for i in range(self.pdf_mass_by_component.shape[1])
-            ]
+        mass = jnp.asarray(mass)
+        log_mass = jnp.log10(jnp.where(mass > 0.0, mass, 1.0))
+        values = vmap(lambda y: _interp_mass_tail(log_mass, self.log_mass, y), in_axes=1, out_axes=-1)(
+            self.pdf_mass_by_component
         )
-        return jnp.where(mass > 0.0, values, jnp.zeros_like(values))
+        return jnp.where(mass[..., None] > 0.0, values, jnp.zeros_like(values))
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,7 @@ class DistanceDensityTable:
     lens_cumulative_integral: jnp.ndarray
     source_norm: float
     foreground_norm: float | None = None
+    source_tails: bool = True
 
     @classmethod
     def from_tables(cls, density: HistogramTables) -> "DistanceDensityTable":
@@ -68,16 +69,32 @@ class DistanceDensityTable:
             lens_cumulative_integral=jnp.asarray(density.distance.lens_cumulative_integral),
             source_norm=float(density.distance.source_norm),
             foreground_norm=density.distance.foreground_norm,
+            source_tails=density.distance.source_tails,
         )
 
     def source_pdf(self, ds_kpc: float) -> jnp.ndarray:
-        val = _interp_positive_tail(ds_kpc * 1000.0, self.distance_pc, self.source_density, lower=0.0)
-        return jnp.where((ds_kpc > 0.0) & (self.source_norm > 0.0), 1000.0 * val / self.source_norm, 0.0)
+        pc = ds_kpc * 1000.0
+        val = self.source_component_values(ds_kpc).sum()
+        if self.source_tails:
+            first, last = positive_bounds(self.source_density, jnp)
+            outside = (pc < self.distance_pc[first]) | (pc > self.distance_pc[last])
+            val = jnp.where(
+                outside, _interp_positive_tail(pc, self.distance_pc, self.source_density, lower=0.0), val
+            )
+        return jnp.where(
+            (ds_kpc > 0.0) & (self.source_norm > 0.0),
+            1000.0 * val / jnp.where(self.source_norm > 0, self.source_norm, 1.0),
+            0.0,
+        )
 
     def lens_pdf_given_source(self, dl_kpc: float, ds_kpc: float) -> jnp.ndarray:
         norm = self.lens_normalization(ds_kpc)
         val = _interp_positive_tail(dl_kpc * 1000.0, self.distance_pc, self.lens_density_total, lower=0.0)
-        return jnp.where((dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (norm > 0.0), 1000.0 * val / norm, 0.0)
+        return jnp.where(
+            (dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (norm > 0.0),
+            1000.0 * val / jnp.where(norm > 0, norm, 1.0),
+            0.0,
+        )
 
     def lens_normalization(self, ds_kpc):
         if self.foreground_norm is not None:
@@ -85,64 +102,29 @@ class DistanceDensityTable:
         return self._lens_integral_until(ds_kpc)
 
     def _lens_integral_until(self, ds_kpc: float) -> jnp.ndarray:
-        ds_pc = ds_kpc * 1000.0
-        n = self.distance_pc.shape[0]
-        idx = jnp.searchsorted(self.distance_pc, ds_pc, side="right") - 1
-        idx = jnp.clip(idx, 0, n - 1)
-
-        x0 = self.distance_pc[idx]
-        y0 = self.lens_density_total[idx]
-        y1 = _interp_positive_tail(ds_pc, self.distance_pc, self.lens_density_total, lower=0.0)
-        partial = 0.5 * (y0 + y1) * (ds_pc - x0)
-        value = self.lens_cumulative_integral[idx] + partial
-        left_rate, right_rate = _tail_rates(self.distance_pc, self.lens_density_total)
-        lower_total = self.lens_density_total[0] / left_rate * (1.0 - jnp.exp(-left_rate * self.distance_pc[0]))
-        right_delta = jnp.maximum(ds_pc - self.distance_pc[-1], 0.0)
-        left_delta = jnp.maximum(self.distance_pc[0] - ds_pc, 0.0)
-        tail = self.lens_density_total[-1] / right_rate * (1.0 - jnp.exp(-right_rate * right_delta))
-        value = jnp.where(ds_pc <= 0.0, 0.0, lower_total + value)
-        value = jnp.where(
-            ds_pc < self.distance_pc[0],
-            lower_total - self.lens_density_total[0] / left_rate * jnp.exp(-left_rate * left_delta),
-            value,
+        x, y = self.distance_pc, self.lens_density_total
+        return foreground_integral(
+            ds_kpc * 1000.0, x, y, self.lens_cumulative_integral, _tail_rates(x, y), jnp
         )
-        return jnp.where(ds_pc >= self.distance_pc[-1], lower_total + self.lens_cumulative_integral[-1] + tail, value)
 
     def component_fractions(self, dl_kpc: float) -> jnp.ndarray:
-        vals = jnp.array(
-            [
-                _interp_positive_tail(
-                    dl_kpc * 1000.0,
-                    self.distance_pc,
-                    self.lens_density_by_component[:, i],
-                    lower=0.0,
-                )
-                for i in range(self.lens_density_by_component.shape[1])
-            ]
-        )
+        vals = vmap(
+            lambda y: _interp_positive_tail(dl_kpc * 1000.0, self.distance_pc, y, lower=0.0),
+            in_axes=1,
+        )(self.lens_density_by_component)
         total = jnp.sum(vals)
-        return jnp.where((dl_kpc > 0.0) & (total > 0.0), vals / total, jnp.zeros_like(vals))
+        return jnp.where(
+            (dl_kpc > 0.0) & (total > 0.0), vals / jnp.where(total > 0, total, 1.0), jnp.zeros_like(vals)
+        )
 
     def source_group_weights(self, ds_kpc: float) -> jnp.ndarray:
         values = self.source_component_values(ds_kpc)
         weights = jnp.asarray(SOURCE_GROUP_MATRIX) @ values
         total = jnp.sum(weights)
-        return jnp.where(total > 0.0, weights / total, jnp.zeros_like(weights))
+        return jnp.where(total > 0.0, weights / jnp.where(total > 0, total, 1.0), jnp.zeros_like(weights))
 
     def source_component_values(self, ds_kpc: float) -> jnp.ndarray:
-        values = jnp.array(
-            [
-                jnp.interp(
-                    ds_kpc * 1000.0,
-                    self.distance_pc,
-                    self.source_density_by_component[:, i],
-                    left=0.0,
-                    right=0.0,
-                )
-                for i in range(self.source_density_by_component.shape[1])
-            ]
-        )
-        return values
+        return interpolate(ds_kpc * 1000.0, self.distance_pc, self.source_density_by_component, jnp)
 
 
 @dataclass(frozen=True)
@@ -1078,6 +1060,7 @@ class HistogramDensity:
             lens_cumulative_integral=self.distance.lens_cumulative_integral,
             source_norm=source_norm,
             foreground_norm=self.distance.foreground_norm,
+            source_tails=False,
         )
         return HistogramDensity(
             mass=self.mass,
@@ -1320,21 +1303,7 @@ class HistogramDensity:
         )
 
     def _mass_density_grid(self, mass: jnp.ndarray, component_fractions: jnp.ndarray) -> jnp.ndarray:
-        log_mass = jnp.where(mass > 0.0, jnp.log10(mass), 0.0)
-        values = jnp.stack(
-            [
-                jnp.interp(
-                    log_mass,
-                    self.mass.log_mass,
-                    self.mass.pdf_mass_by_component[:, i],
-                    left=0.0,
-                    right=0.0,
-                )
-                for i in range(self.mass.pdf_mass_by_component.shape[1])
-            ],
-            axis=-1,
-        )
-        values = jnp.where(mass[..., None] > 0.0, values, 0.0)
+        values = self.mass.density_given_component(mass)
         return jnp.sum(values * component_fractions, axis=-1)
 
     def mass_density_given_dl(self, mass: float, dl_kpc: float) -> jnp.ndarray:
@@ -1513,11 +1482,18 @@ def _tail_rates(x: jnp.ndarray, y: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarra
         xs, ys = x[sample], jnp.log(jnp.maximum(y[sample], floor))
         centered = xs - jnp.mean(xs)
         return jnp.sum(centered * (ys - jnp.mean(ys))) / jnp.maximum(jnp.sum(centered * centered), 1e-12)
-    left_step = jnp.maximum(jnp.median(jnp.diff(x[left_idx])), 1e-12)
-    right_step = jnp.maximum(jnp.median(jnp.diff(x[right_idx])), 1e-12)
+    count = jnp.sum(y > 0)
+
+    def step(indices):
+        gaps = jnp.diff(x[indices])
+        return jnp.maximum(jnp.where(count == 2, gaps.sum(), jnp.median(gaps)), 1e-12)
+
+    if len(y) == 1:
+        return 1.0, 1.0
+    left_step, right_step = step(left_idx), step(right_idx)
     left = jnp.clip(slope(left_idx), 1.0 / (3.0 * left_step), 5.0 / left_step)
     right = jnp.clip(-slope(right_idx), 1.0 / (3.0 * right_step), 5.0 / right_step)
-    return left, right
+    return jnp.where(count < 2, 1.0, left), jnp.where(count < 2, 1.0, right)
 
 
 def _positive_sample_indices(y: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
@@ -1539,7 +1515,11 @@ def _interp_positive_tail(value: float, x: jnp.ndarray, y: jnp.ndarray, *, lower
     right_delta = jnp.maximum(value - xn, 0.0)
     left_tail = y0 * jnp.exp(-left_rate * left_delta)
     right_tail = yn * jnp.exp(-right_rate * right_delta)
-    result = jnp.where(value < x0, left_tail, jnp.where(value > xn, right_tail, jnp.interp(value, x, y)))
+    result = jnp.where(
+        value < x0,
+        left_tail,
+        jnp.where(value > xn, right_tail, interpolate(value, x, y, jnp, support=(first, last))),
+    )
     return jnp.where(value > lower, result, 0.0) if lower is not None else result
 
 
@@ -1553,7 +1533,11 @@ def _interp_mass_tail(value: float, x: jnp.ndarray, y: jnp.ndarray) -> jnp.ndarr
     right_delta = jnp.maximum(value - xn, 0.0)
     left_tail = y0 * jnp.exp(-left_rate * left_delta)
     right_tail = yn * jnp.exp(-right_rate * right_delta)
-    result = jnp.where(value < x0, left_tail, jnp.where(value > xn, right_tail, jnp.interp(value, x, y)))
+    result = jnp.where(
+        value < x0,
+        left_tail,
+        jnp.where(value > xn, right_tail, interpolate(10.0**value, 10.0**x, y, jnp, support=(first, last))),
+    )
     return jnp.where(jnp.any(support), result, 0.0)
 
 

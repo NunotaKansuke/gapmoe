@@ -6,6 +6,7 @@ from typing import Any, Callable, Mapping, Protocol, Sequence
 
 import numpy as np
 
+from gapmoe._density_interp import interpolate
 
 ComponentIndex = int
 BandOffsets = Mapping[str, float]
@@ -1476,24 +1477,22 @@ class ConditionedSourceDensity:
         )
 
     def source_pdf(self, ds_kpc: float) -> float:
-        if self.source_norm <= 0.0:
-            return 0.0
-        val = np.interp(ds_kpc * 1000.0, self.distance_pc, self.source_density, left=0.0, right=0.0)
-        return float(val / self.source_norm)
+        """Probability density per kpc, matching the histogram backend."""
+        return float(self.source_pdf_array(np.asarray(ds_kpc)))
 
     def source_pdf_array(self, ds_kpc: np.ndarray) -> np.ndarray:
         if self.source_norm <= 0.0:
             return np.zeros_like(ds_kpc, dtype=float)
-        val = np.interp(ds_kpc * 1000.0, self.distance_pc, self.source_density, left=0.0, right=0.0)
-        return val / self.source_norm
+        values = self._component_values(ds_kpc)
+        return 1000.0 * values.sum(axis=-1) / self.source_norm
+
+    def _component_values(self, ds_kpc):
+        return interpolate(
+            np.asarray(ds_kpc) * 1000.0, self.distance_pc, self.source_density_by_component, np
+        )
 
     def component_weights(self, ds_kpc: float) -> np.ndarray:
-        vals = np.array(
-            [
-                np.interp(ds_kpc * 1000.0, self.distance_pc, self.source_density_by_component[:, i], left=0.0, right=0.0)
-                for i in range(self.source_density_by_component.shape[1])
-            ]
-        )
+        vals = self._component_values(ds_kpc)
         total = vals.sum()
         if total <= 0.0:
             return np.zeros_like(vals)

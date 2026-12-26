@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Iterable, Sequence
 
 import numpy as np
 
+from gapmoe._density_interp import foreground_integral, interpolate, positive_bounds
+
 from .joint_motion import angular_weights, polar_density, read_coefficients
 
 from gapmoe.priors.event_rate import KAPPA, log_event_rate
@@ -84,6 +86,7 @@ class DistanceDensityTable:
     lens_cumulative_integral: np.ndarray
     source_norm: float
     foreground_norm: float | None = None
+    source_tails: bool = True
 
     @classmethod
     def from_file(cls, path: str | Path) -> "DistanceDensityTable":
@@ -149,22 +152,31 @@ class DistanceDensityTable:
             lens_cumulative_integral=self.lens_cumulative_integral,
             source_norm=selected.source_norm,
             foreground_norm=self.foreground_norm,
+            source_tails=False,
         )
 
     def source_pdf(self, ds_kpc: float) -> float:
-        if self.source_norm <= 0.0:
-            return 0.0
-        if ds_kpc <= 0.0:
-            return 0.0
-        val = _interp_positive_tail(ds_kpc * 1000.0, self.distance_pc, self.source_density, lower=0.0)
-        return float(1000.0 * val / self.source_norm)
+        return float(self.source_pdf_array(np.asarray(ds_kpc)))
+
+    def source_component_values(self, ds_kpc):
+        return interpolate(
+            np.asarray(ds_kpc) * 1000.0, self.distance_pc, self.source_density_by_component, np
+        )
 
     def source_pdf_array(self, ds_kpc: np.ndarray) -> np.ndarray:
+        pc = np.asarray(ds_kpc, dtype=float) * 1000.0
         if self.source_norm <= 0.0:
-            return np.zeros_like(ds_kpc, dtype=float)
-        values = np.asarray(ds_kpc, dtype=float)
-        val = _interp_positive_tail_array(values * 1000.0, self.distance_pc, self.source_density, lower=0.0)
-        return np.where(values > 0.0, 1000.0 * val / self.source_norm, 0.0)
+            return np.zeros_like(pc)
+        val = self.source_component_values(ds_kpc).sum(axis=-1)
+        if self.source_tails:
+            first, last = positive_bounds(self.source_density, np)
+            outside = (pc < self.distance_pc[first]) | (pc > self.distance_pc[last])
+            val = np.where(
+                outside,
+                _interp_positive_tail_array(pc, self.distance_pc, self.source_density, lower=0.0),
+                val,
+            )
+        return np.where(pc > 0.0, 1000.0 * val / self.source_norm, 0.0)
 
     def lens_pdf_given_source(self, dl_kpc: float, ds_kpc: float) -> float:
         if dl_kpc <= 0.0 or ds_kpc <= dl_kpc:
@@ -190,47 +202,13 @@ class DistanceDensityTable:
         return self._lens_integral_until(ds_kpc)
 
     def _lens_integral_until(self, ds_kpc: float) -> float:
-        ds_pc = ds_kpc * 1000.0
-        if ds_pc <= 0.0:
-            return 0.0
-        if ds_pc >= self.distance_pc[-1]:
-            return _integral_with_tails(self.distance_pc, self.lens_density_total, lower=0.0, upper=ds_pc)
-        base = float(np.interp(ds_pc, self.distance_pc, self.lens_cumulative_integral))
-        left_idx = int(np.searchsorted(self.distance_pc, ds_pc, side="right")) - 1
-        if left_idx < 0 or self.distance_pc[left_idx] == ds_pc:
-            return base
-        x0 = self.distance_pc[left_idx]
-        y0 = self.lens_density_total[left_idx]
-        y1 = _interp_positive_tail(ds_pc, self.distance_pc, self.lens_density_total, lower=0.0)
-        partial = 0.5 * (y0 + y1) * (ds_pc - x0)
-        return float(self.lens_cumulative_integral[left_idx] + partial)
+        return float(self._lens_integral_until_array(np.asarray(ds_kpc)))
 
     def _lens_integral_until_array(self, ds_kpc: np.ndarray) -> np.ndarray:
-        ds_pc = np.asarray(ds_kpc, dtype=float) * 1000.0
-        out = np.interp(
-            ds_pc,
-            self.distance_pc,
-            self.lens_cumulative_integral,
-            left=0.0,
-            right=float(self.lens_cumulative_integral[-1]),
+        x, y = self.distance_pc, self.lens_density_total
+        return foreground_integral(
+            np.asarray(ds_kpc) * 1000.0, x, y, self.lens_cumulative_integral, _tail_rates(x, y), np
         )
-        left_idx = np.searchsorted(self.distance_pc, ds_pc, side="right") - 1
-        partial = (
-            (ds_pc > self.distance_pc[0])
-            & (ds_pc < self.distance_pc[-1])
-            & (left_idx >= 0)
-            & (left_idx < len(self.distance_pc))
-            & (self.distance_pc[left_idx] != ds_pc)
-        )
-        if np.any(partial):
-            x0 = self.distance_pc[left_idx[partial]]
-            y0 = self.lens_density_total[left_idx[partial]]
-            y1 = np.interp(ds_pc[partial], self.distance_pc, self.lens_density_total, left=0.0, right=0.0)
-            out[partial] = (
-                self.lens_cumulative_integral[left_idx[partial]]
-                + 0.5 * (y0 + y1) * (ds_pc[partial] - x0)
-            )
-        return out
 
     def component_fractions(self, dl_kpc: float) -> np.ndarray:
         if dl_kpc <= 0.0:
@@ -250,12 +228,8 @@ class DistanceDensityTable:
         dl_kpc = np.asarray(dl_kpc, dtype=float)
         vals = np.zeros(dl_kpc.shape + (self.lens_density_by_component.shape[1],), dtype=float)
         for i in range(self.lens_density_by_component.shape[1]):
-            vals[..., i] = np.interp(
-                dl_kpc * 1000.0,
-                self.distance_pc,
-                self.lens_density_by_component[:, i],
-                left=0.0,
-                right=0.0,
+            vals[..., i] = _interp_positive_tail_array(
+                dl_kpc * 1000.0, self.distance_pc, self.lens_density_by_component[:, i], lower=0.0
             )
         total = np.sum(vals, axis=-1)
         out = np.zeros_like(vals)
@@ -263,27 +237,14 @@ class DistanceDensityTable:
         return out
 
     def source_group_weights(self, ds_kpc: float) -> np.ndarray:
-        component_values = np.array(
-            [
-                np.interp(ds_kpc * 1000.0, self.distance_pc, self.source_density_by_component[:, i], left=0.0, right=0.0)
-                for i in range(self.source_density_by_component.shape[1])
-            ]
-        )
+        component_values = self.source_component_values(ds_kpc)
         weights = np.bincount(SOURCE_GROUP_BY_COMPONENT, weights=component_values, minlength=len(SOURCE_GROUP_NAMES))
         total = weights.sum()
         return weights / total if total > 0.0 else np.zeros_like(weights)
 
     def source_group_weights_array(self, ds_kpc: np.ndarray) -> np.ndarray:
         ds_kpc = np.asarray(ds_kpc, dtype=float)
-        component_values = np.zeros(ds_kpc.shape + (self.source_density_by_component.shape[1],), dtype=float)
-        for i in range(self.source_density_by_component.shape[1]):
-            component_values[..., i] = np.interp(
-                ds_kpc * 1000.0,
-                self.distance_pc,
-                self.source_density_by_component[:, i],
-                left=0.0,
-                right=0.0,
-            )
+        component_values = self.source_component_values(ds_kpc)
         weights = np.zeros(ds_kpc.shape + (len(SOURCE_GROUP_NAMES),), dtype=float)
         for group in range(len(SOURCE_GROUP_NAMES)):
             weights[..., group] = component_values[..., SOURCE_GROUP_BY_COMPONENT == group].sum(axis=-1)
@@ -661,7 +622,7 @@ class HistogramTables:
         phi = atan2(mu_E, mu_N)
         joint = self._mass_motion_density(ML, DL, DS, mu, group_weights, phi)
         p_dl = self.distance.lens_pdf_given_source(DL, DS)
-        return 1000.0 * p_dl * source_density * joint / mu
+        return p_dl * source_density * joint / mu
 
     def log_cmd_joint_density(self, *args, **kwargs) -> float:
         density = self.cmd_joint_density(*args, **kwargs)
@@ -720,14 +681,7 @@ class HistogramTables:
         offset_provider: OffsetProvider,
     ) -> np.ndarray:
         values = np.zeros(self.distance.source_density_by_component.shape[1], dtype=float)
-        for component in range(len(values)):
-            base = np.interp(
-                ds_kpc * 1000.0,
-                self.distance.distance_pc,
-                self.distance.source_density_by_component[:, component],
-                left=0.0,
-                right=0.0,
-            )
+        for component, base in enumerate(self.distance.source_component_values(ds_kpc)):
             if base <= 0.0:
                 continue
             photometric_density = cmd_prior.density(
@@ -1041,15 +995,7 @@ def _trapz_weights(x: np.ndarray) -> np.ndarray:
 
 
 def _integral_until(x: np.ndarray, y: np.ndarray, xmax: float) -> float:
-    if xmax <= x[0]:
-        return 0.0
-    use = x < xmax
-    x_part = x[use]
-    y_part = y[use]
-    if len(x_part) == 0 or x_part[-1] < xmax:
-        x_part = np.append(x_part, xmax)
-        y_part = np.append(y_part, np.interp(xmax, x, y, left=0.0, right=0.0))
-    return _trapz(y_part, x_part)
+    return float(interpolate(xmax, x, y, np, cumulative=_cumulative_trapezoid(x, y)))
 
 
 def _cumulative_trapezoid(x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -1122,9 +1068,13 @@ def _interp_positive_tail_array(value: np.ndarray, x: Iterable[float], y: Iterab
         return np.zeros_like(value, dtype=float)
     left_rate, right_rate = _tail_rates(x_arr, y_arr)
     values = np.asarray(value, dtype=float)
-    result = np.interp(values, x_arr, y_arr)
-    result = np.where(values < x_arr[0], y_arr[0] * np.exp(-left_rate * (x_arr[0] - values)), result)
-    result = np.where(values > x_arr[-1], y_arr[-1] * np.exp(-right_rate * (values - x_arr[-1])), result)
+    result = interpolate(values, x_arr, y_arr, np)
+    result = np.where(
+        values < x_arr[0], y_arr[0] * np.exp(-left_rate * np.maximum(x_arr[0] - values, 0.0)), result
+    )
+    result = np.where(
+        values > x_arr[-1], y_arr[-1] * np.exp(-right_rate * np.maximum(values - x_arr[-1], 0.0)), result
+    )
     return np.where(values > lower, result, 0.0) if lower is not None else result
 
 
@@ -1133,14 +1083,14 @@ def _interp_mass_tail(value: float, x: Iterable[float], y: Iterable[float]) -> f
     support = y_arr > 0.0
     if not np.any(support):
         return 0.0
-    x_arr, y_arr = x_arr[support], y_arr[support]
+    x_arr, y_arr = _positive_support(x_arr, y_arr)
     left_rate, right_rate = _tail_rates(x_arr, y_arr)
     right_rate = max(right_rate, np.log(10.0) + 1e-12)
     if value < x_arr[0]:
         return float(y_arr[0] * np.exp(-left_rate * (x_arr[0] - value)))
     if value > x_arr[-1]:
         return float(y_arr[-1] * np.exp(-right_rate * (value - x_arr[-1])))
-    return float(np.interp(value, x_arr, y_arr))
+    return float(interpolate(10.0**value, 10.0**x_arr, y_arr, np))
 
 
 def _integral_with_tails(x: np.ndarray, y: np.ndarray, *, lower: float | None, upper: float | None = None, measure: np.ndarray | None = None) -> float:
@@ -1150,7 +1100,9 @@ def _integral_with_tails(x: np.ndarray, y: np.ndarray, *, lower: float | None, u
         support = y > 0.0
         if not np.any(support):
             return 0.0
-        x, y, measure = x[support], y[support], measure[support]
+        idx = np.flatnonzero(support)
+        use = slice(idx[0], idx[-1] + 1)
+        x, y, measure = x[use], y[use], measure[use]
         left_rate, right_rate = _tail_rates(x, y)
         ln10 = np.log(10.0)
         return float(_trapz(y, measure) + y[0] * ln10 * 10.0**x[0] / (left_rate + ln10) + y[-1] * ln10 * 10.0**x[-1] / (max(right_rate, ln10 + 1e-12) - ln10))

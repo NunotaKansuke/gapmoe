@@ -60,3 +60,24 @@ a supported marginalized parameterization.
 For a worked example using :doc:`flow`, ``model.physical.sample_kernel(key, ds=8.5, source_group=0)``
 draws a lens conditional on source distance (kpc) and source group (0 through
 4). The output order is ``(ML, DL, DS, mu_N, mu_E)``.
+
+Histogram densities and gradients
+---------------------------------
+
+Mass tables are read per dex and converted to densities per solar mass.
+Interpolation between nodes uses linear mass. Distance tables use pc
+internally. The public source and lens distance densities, including
+``ConditionedSourceDensity.source_pdf``, are per kpc. A source selection
+normalized on a finite grid has zero density outside that grid.
+
+Within each mass or distance cell a slope-limited quartic preserves
+both endpoint densities and the trapezoidal probability. Interior knots
+have continuous first derivatives. This guarantee excludes outer joins
+to exponential tails, selection boundaries and physical support limits.
+The joint foreground convention preserves the probability of a lens
+being in front of the source. Only the conditional foreground convention
+renormalizes over the interval from zero to the given source distance.
+
+The relative-motion table has a separate distance grid. Bilinear mixing
+has slope changes at its knots. The density interpolation described above
+does not change the relative-motion weights or the recorded mixing method.
