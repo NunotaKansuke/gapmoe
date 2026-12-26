@@ -102,6 +102,7 @@ def prepare(
     if not (np.isfinite(l) and -90 <= b <= 90) or interpolation not in (
         "nearest",
         "bilinear",
+        "smoothstep",
     ):
         raise ValueError("invalid sightline or proper-motion interpolation")
     lo, hi = mass_range

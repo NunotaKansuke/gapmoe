@@ -206,7 +206,11 @@ class MoasarcGalaxyProvider:
             "reference_band": self.reference_band,
             "color_bands": self.color_bands,
         }
+        physical = getattr(self.model, "physical", None)
+        table = getattr(getattr(physical, "density", None), "murel", None)
+        support = getattr(table, "distance_support_kpc", None)
         return {
+            **({"distance_support_kpc": support} if support is not None else {}),
             "mode": self.mode,
             "include_event_rate": bool(self._model_metadata["include_event_rate"]),
             "theta_star_owned": self.theta_star_owned,

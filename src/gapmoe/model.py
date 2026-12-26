@@ -78,6 +78,8 @@ class Histogram:
         Distances are in pc, proper motions in mas/yr and mass_range in solar
         masses. Adaptive motion draws stop per distance pair at the precision
         target or n_simu. Reopening the directory restores its interpolation.
+        ``murel_interpolation="smoothstep"`` uses a smooth mixture between
+        distance knots while retaining the tabulated distance support.
         """
         from .histogram_preparation import prepare
 
@@ -114,8 +116,8 @@ class Histogram:
                       murel_interpolation="nearest") -> Histogram:
         """Reproduce the earlier fixed-pool SynthPop histogram prescription."""
         from .synthpop_tables import prepare
-        if murel_interpolation not in {"nearest", "bilinear"}:
-            raise ValueError("murel interpolation must be nearest or bilinear")
+        if murel_interpolation not in {"nearest", "bilinear", "smoothstep"}:
+            raise ValueError("murel interpolation must be nearest, bilinear or smoothstep")
         prepare(field, directory, stars_per_component=stars_per_component,
                 pairs_per_group=pairs_per_group, motion_stride=motion_stride,
                 rng=rng, component_map=component_map)

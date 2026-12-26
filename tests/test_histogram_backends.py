@@ -421,6 +421,24 @@ def test_jax_histogram_bilinear_murel_is_finite_and_differentiable(histogram_den
     assert jnp.all(jnp.isfinite(grad))
 
 
+def test_smoothstep_shares_motion_support_and_preserves_knots():
+    jax = pytest.importorskip("jax")
+    from gapmoe.density.histogram_backend import MurelHistogram
+
+    tables = HistogramTables.from_paths(FIXTURE / "mass.dat", FIXTURE / "rho.dat", FIXTURE / "murel.dat")
+    linear = MurelHistogram.from_tables(tables, interpolation="bilinear")
+    smooth = MurelHistogram.from_tables(tables, interpolation="smoothstep")
+    assert smooth.distance_support_kpc == linear.distance_support_kpc
+    for ds in (.75, 1.25):
+        np.testing.assert_allclose(smooth.densities(.25, ds, 5., .2), linear.densities(.25, ds, 5., .2))
+    assert not bool(smooth.pair_weights(.249, 1.0)[2])
+    assert not bool(smooth.pair_weights(.25, 1.251)[2])
+    weight_ds = lambda ds: smooth.pair_weights(.25, ds)[1][2]
+    assert float(weight_ds(1.)) == pytest.approx(.5)
+    assert float(jax.grad(weight_ds)(.7501)) < 3e-6
+    assert float(jax.grad(weight_ds)(1.2499)) < 3e-6
+
+
 def test_histogram_tails_are_positive_normalised_and_match_jax(histogram_density: HistogramDensity) -> None:
     pytest.importorskip("jax")
     tables = HistogramTables.from_paths(FIXTURE / "mass.dat", FIXTURE / "rho.dat", FIXTURE / "murel.dat")

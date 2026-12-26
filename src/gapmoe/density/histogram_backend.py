@@ -521,10 +521,10 @@ class MurelHistogram:
         cls,
         density: HistogramTables,
         *,
-        interpolation: Literal["nearest", "bilinear"] = "nearest",
+        interpolation: Literal["nearest", "bilinear", "smoothstep"] = "nearest",
     ) -> "MurelHistogram":
-        if interpolation not in {"nearest", "bilinear"}:
-            raise ValueError("murel interpolation must be 'nearest' or 'bilinear'")
+        if interpolation not in {"nearest", "bilinear", "smoothstep"}:
+            raise ValueError("murel interpolation must be 'nearest', 'bilinear' or 'smoothstep'")
 
         blocks = []
         for pair in density.murel.pairs:
@@ -616,7 +616,7 @@ class MurelHistogram:
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
         if source_group_weights is None:
             source_group_weights = jnp.array([1.0, 0.0, 0.0, 0.0, 0.0])
-        if self.interpolation == "bilinear":
+        if self.interpolation != "nearest":
             p_mu, p_phi = self._bilinear_densities(
                 dl_kpc, ds_kpc, mu, phi, source_group_weights
             )
@@ -636,7 +636,7 @@ class MurelHistogram:
     ) -> jnp.ndarray:
         if source_group_weights is None:
             source_group_weights = jnp.array([1.0, 0.0, 0.0, 0.0, 0.0])
-        if self.interpolation == "bilinear":
+        if self.interpolation != "nearest":
             p_mu = self._bilinear_mu_density(
                 dl_kpc, ds_kpc, mu, source_group_weights
             )
@@ -659,12 +659,29 @@ class MurelHistogram:
         values = vmap(interp_one)(safe_indices.ravel(), flat_weights).reshape(pair_indices.shape)
         return jnp.where(pair_indices >= 0, values, 0.0)
 
+    @property
+    def distance_support_kpc(self):
+        if self.interpolation == "nearest":
+            return None
+        return {
+            "DS": (float(self.ds_values[0]) / 1000.0, float(self.ds_values[-1]) / 1000.0),
+            "DL": (float(self.dl_values[0]) / 1000.0, float(self.dl_values[-1]) / 1000.0),
+        }
+
+    def _distance_bracket(self, grid, value):
+        left, right, weight, valid = _bracket(grid, value)
+        if self.interpolation == "smoothstep":
+            # Quintic weights join at each knot with zero first derivative.
+            # Interpolation remains a normalized mixture of the same cells.
+            weight = weight ** 3 * (10.0 + weight * (-15.0 + 6.0 * weight))
+        return left, right, weight, valid
+
     def pair_weights(self, dl_kpc, ds_kpc):
-        if self.interpolation == "bilinear":
-            ds0, ds1, w_ds, in_ds = _bracket(
+        if self.interpolation != "nearest":
+            ds0, ds1, w_ds, in_ds = self._distance_bracket(
                 self.ds_values, ds_kpc * 1000.0
             )
-            dl0, dl1, w_dl, in_dl = _bracket(
+            dl0, dl1, w_dl, in_dl = self._distance_bracket(
                 self.dl_values, dl_kpc * 1000.0
             )
             indices = jnp.asarray((
@@ -790,8 +807,8 @@ class MurelHistogram:
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
         ds_pc = ds_kpc * 1000.0
         dl_pc = dl_kpc * 1000.0
-        ds0, ds1, w_ds, in_ds = _bracket(self.ds_values, ds_pc)
-        dl0, dl1, w_dl, in_dl = _bracket(self.dl_values, dl_pc)
+        ds0, ds1, w_ds, in_ds = self._distance_bracket(self.ds_values, ds_pc)
+        dl0, dl1, w_dl, in_dl = self._distance_bracket(self.dl_values, dl_pc)
 
         p00_mu, p00_phi, v00 = self._densities_at_grid(ds0, dl0, mu, phi, source_group_weights)
         p01_mu, p01_phi, v01 = self._densities_at_grid(ds0, dl1, mu, phi, source_group_weights)
@@ -820,8 +837,8 @@ class MurelHistogram:
     ) -> jnp.ndarray:
         ds_pc = ds_kpc * 1000.0
         dl_pc = dl_kpc * 1000.0
-        ds0, ds1, w_ds, in_ds = _bracket(self.ds_values, ds_pc)
-        dl0, dl1, w_dl, in_dl = _bracket(self.dl_values, dl_pc)
+        ds0, ds1, w_ds, in_ds = self._distance_bracket(self.ds_values, ds_pc)
+        dl0, dl1, w_dl, in_dl = self._distance_bracket(self.dl_values, dl_pc)
 
         p00_mu, v00 = self._mu_density_at_grid(ds0, dl0, mu, source_group_weights)
         p01_mu, v01 = self._mu_density_at_grid(ds0, dl1, mu, source_group_weights)
@@ -910,7 +927,7 @@ class HistogramDensity:
         rho_path: str | Path,
         murel_path: str | Path,
         *,
-        murel_interpolation: Literal["nearest", "bilinear"] = "nearest",
+        murel_interpolation: Literal["nearest", "bilinear", "smoothstep"] = "nearest",
         source_evidence: SourceEvidenceGrid | None = None,
     ) -> "HistogramDensity":
         return cls.from_tables(
@@ -928,7 +945,7 @@ class HistogramDensity:
         cls,
         pre_run_result,
         *,
-        murel_interpolation: Literal["nearest", "bilinear"] = "nearest",
+        murel_interpolation: Literal["nearest", "bilinear", "smoothstep"] = "nearest",
         source_evidence: SourceEvidenceGrid | None = None,
     ) -> "HistogramDensity":
         if source_evidence is None:
@@ -948,7 +965,7 @@ class HistogramDensity:
         cls,
         density: HistogramTables,
         *,
-        murel_interpolation: Literal["nearest", "bilinear"] = "nearest",
+        murel_interpolation: Literal["nearest", "bilinear", "smoothstep"] = "nearest",
     ) -> "HistogramDensity":
         return cls(
             mass=MassHistogram.from_tables(density),
