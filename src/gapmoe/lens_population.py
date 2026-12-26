@@ -1,5 +1,6 @@
 """Roman photometry conditional on host mass and Galactic component."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Callable
@@ -35,6 +36,7 @@ class LensPopulation:
     _log_norm: float
     _limits: np.ndarray
     _outside: Callable | None
+    _age_grids: tuple = ()
 
     @classmethod
     def from_genulens(
@@ -47,6 +49,7 @@ class LensPopulation:
         subdivisions=16,
         outside=None,
         substellar=None,
+        age_cmd=None,
     ):
         """Build once outside JIT. Condition on present host mass in solar units.
 
@@ -57,6 +60,9 @@ class LensPopulation:
         substellar="sonora" adds the cloud-free Bobcat extension where
         all age and metallicity nodes are covered. The extension includes
         a short interpolated transition to PARSEC for old populations.
+
+        age_cmd maps Galactic component indices to dense Roman 2024 CMD
+        tables for integration over age within unevolved tracks.
 
         outside(mass, absolute_magnitudes) may supply a normalized log
         density per two magnitudes for each of the 11 components where
@@ -194,6 +200,30 @@ class LensPopulation:
         )
         window = int((ends - windows).max())
         rows = np.vstack([*evolved, np.zeros((window, 4))])
+        age_grids = []
+        if age_cmd is not None:
+            from .lens_age import AgeGrid
+
+            if not isinstance(age_cmd, Mapping):
+                raise TypeError("age_cmd must map component indices to CMD paths")
+            for component, path in age_cmd.items():
+                if (
+                    isinstance(component, bool)
+                    or not isinstance(component, (int, np.integer))
+                    or component not in range(11)
+                ):
+                    raise ValueError("invalid age_cmd component")
+                age_grids.append(
+                    AgeGrid.build(
+                        component,
+                        path,
+                        bands,
+                        groups[component],
+                        cells[component],
+                        evolved[component],
+                        log_mass_width,
+                    )
+                )
         return cls(
             tuple(bands),
             grid,
@@ -209,6 +239,7 @@ class LensPopulation:
             float(np.log(2 * np.pi * np.prod(np.diag(chol)))),
             limits,
             outside,
+            tuple(age_grids),
         )
 
     def photometry(self, magnitudes, *, mass_ratio=0.0, modeled_only=False):
@@ -290,6 +321,17 @@ class LensPopulation:
             lambda _: _mixture(weights, kernel),
             None,
         )
+        for grid in self._age_grids:
+            i = grid.component
+            avg = grid.average(
+                x,
+                absolute_magnitudes,
+                weights,
+                self._whitener,
+                self._bandwidth,
+                logpdf[i],
+            )
+            logpdf = logpdf.at[i].set(avg)
         covered, missing = self._coverage(x)
         result = _weighted_log(covered, logpdf - self._log_norm)
         if self._outside is not None:

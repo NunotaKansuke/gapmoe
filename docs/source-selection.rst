@@ -288,3 +288,33 @@ To rebuild, supply the two archives and the directory containing
 ``Roman_effarea_v8_SCA01_20240301.ecsv`` through SCA18::
 
     python scripts/build_sonora_roman.py sonora.tgz evolution_and_photometery.tar.gz response src/gapmoe/data/sonora_roman.txt
+
+Integrating over lens ages
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For young lenses, magnitude at fixed mass can change appreciably between
+age nodes. Supply a denser, unreddened
+`PARSEC CMD <https://stev.oapd.inaf.it/cgi-bin/cmd>`_ table for the
+desired component. For the youngest thin disk (index 0) use PARSEC
+v1.2S, Roman 2024 Vega magnitudes, ages 50 to 150 Myr in 5 Myr steps
+and [M/H] from -0.5 to +0.25 in steps of 0.25 dex::
+
+    population = LensPopulation.from_genulens(
+        ("F062mag", "F213mag"),
+        covariance=np.eye(2) * 0.05**2,
+        age_cmd={0: "roman_young_disk.dat"},
+    )
+
+The local table must include the original ages and metallicities.
+Each age and metallicity cell retains its conditional probability at
+the given host mass. Within each age cell we assume uniform linear age,
+splitting at midpoints and truncating at the first and last original
+ages. Magnitudes are interpolated linearly in age at fixed present mass.
+Four Gauss-Legendre points per subinterval integrate the photometric
+likelihood with the existing metallicity model.
+
+This refinement applies only to the common unevolved mass range
+(PARSEC labels 0 and 1). The density blends back to the original over
+twice the log-mass bandwidth at each edge. The host mass prior,
+unmodeled probability, evolved tracks and unselected components are
+unchanged. Omitting age_cmd retains discrete ages.
