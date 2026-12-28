@@ -205,3 +205,39 @@ def test_flux_measure_and_radius_ownership_are_independent():
     for own_radius in (True, False):
         joint = MoasarcGalaxyProvider(model, mode="joint_cmd", theta_star_owned=own_radius, **options)
         assert float(joint.log_density(values)) == pytest.approx(12. + float(own_radius) + jac)
+
+
+def test_joint_density_reuses_trace_with_dynamic_lens_photometry():
+    from gapmoe.lens_population import _LensLight
+
+    traces = []
+
+    class Galaxy(_RealApiGalaxy):
+        def log_joint_density(
+            self, physical, *, magnitudes, context, theta_star_mas=None, lens=None
+        ):
+            traces.append(lens is not None)
+            value = magnitudes["I"] + physical[1]
+            if theta_star_mas is not None:
+                value += theta_star_mas
+            if lens is not None:
+                value += lens.apparent[0] * lens.mass_ratio
+            return value
+
+    model = ParameterizedGalaxyModel(Galaxy(), _DirectThsParamType())
+    population = object()
+
+    def evaluate(x, use_lens):
+        light = _LensLight(population, x[3:5], x[5]) if use_lens else None
+        return model.log_joint_density(
+            jnp.array([0.01]), context={"thS": x[0]}, magnitudes={"I": x[1]},
+            theta_star_mas=x[2] if use_lens else None, lens=light,
+        )
+
+    x = jnp.arange(1.0, 7.0)
+    assert float(evaluate(x, False)) == 3
+    assert float(evaluate(x, True)) == 30
+    assert float(evaluate(x + 1, True)) == 44
+    assert float(evaluate(x + 1, False)) == 5
+    assert traces == [False, True]
+    np.testing.assert_allclose(jax.grad(evaluate)(x, True), [1, 1, 1, 6, 0, 4])
