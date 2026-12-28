@@ -270,7 +270,7 @@ def prepare_inputs(
                 source.sum(1),
             )
         ),
-        header="gapmoe source_base=rhoD_S",
+        header="gapmoe foreground=joint\ngapmoe source_base=rhoD_S",
     )
     with (stage / "murel.dat").open("w") as stream:
         _motion(stream, field, cfg, mapping, np.random.default_rng(cfg.seed))

@@ -213,7 +213,7 @@ def prepare(
                     source_radial.sum(1),
                 )
             ),
-            header="gapmoe source_base=rhoD_S\nD_pc lens_components total proposed_lens_components total source_radial_components total",
+            header="gapmoe foreground=joint\ngapmoe source_base=rhoD_S\nD_pc lens_components total proposed_lens_components total source_radial_components total",
         )
         with (stage / "murel.dat").open("w") as stream:
             stream.write(
@@ -238,6 +238,7 @@ def prepare(
             "b_deg": field.b_deg,
             "mass_path": "mass.dat",
             "rho_path": "rho.dat",
+            "foreground": "joint",
             "murel_path": "murel.dat",
             "component_map": dict(mapping),
             "stars_per_component_per_shell": int(stars_per_component),

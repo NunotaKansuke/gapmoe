@@ -242,8 +242,6 @@ def prepare(
             ),
             header="log10(ML/Msun) conditional density per dex for each component and their sum",
         )
-        rho = stage / "rho.dat"
-        rho.write_bytes(b"# gapmoe foreground=joint\n" + rho.read_bytes())
         manifest.update(
             l_deg=l,
             b_deg=b,

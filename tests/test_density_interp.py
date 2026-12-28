@@ -1,6 +1,7 @@
 """Tests of the density measure independent of a particular event."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -9,12 +10,13 @@ import pytest
 from scipy.integrate import quad
 
 from gapmoe._density_interp import interpolate
-from gapmoe.density import histogram_backend as backend, histogram_tables as tables
+from gapmoe.density import histogram_backend as backend
+from gapmoe.density import histogram_tables as tables
 from gapmoe.source_selection import (
     CmdCoordinates,
     CmdPriorTable,
-    SourceEvidenceGrid,
     ConditionedSourceDensity,
+    SourceEvidenceGrid,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "small_source_default"
@@ -151,3 +153,78 @@ def test_zero_padded_foreground():
         )[0]
         actual = foreground_integral(pc, x, y, cumulative, rates, np)
         assert actual == pytest.approx(expected, rel=1e-10)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_joint_distance_measure_including_legacy_tables(tmp_path, explicit):
+    # Uniform space density, with an optional source count column already
+    # containing the shell volume. Neither case should acquire a second D^2.
+    ds = np.arange(1.0, 7.0)
+    raw = np.zeros((len(ds), 37 if explicit else 25))
+    raw[:, 0], raw[:, 1], raw[:, 12] = ds * 1000, 1, 1
+    header = ""
+    if explicit:
+        raw[:, 25] = raw[:, 36] = ds**2
+        header = "GAPMOE source_base=rhoD_S"
+    path = tmp_path / "rho.dat"
+    np.savetxt(path, raw, header=header)
+    with pytest.warns(UserWarning, match="Legacy distance table"):
+        legacy = tables.DistanceDensityTable.from_file(path)
+    np.savetxt(path, raw, header="gapmoe foreground=joint\n" + header)
+    current = tables.DistanceDensityTable.from_file(path)
+    for table in (legacy, current):
+        pdf = table.lens_pdf_given_source_array(1.5, ds)
+        assert pdf[1] > 0
+        np.testing.assert_allclose(pdf, np.where(ds > 1.5, pdf[1], 0))
+        np.testing.assert_allclose(table.source_pdf_array(ds) / table.source_pdf(1), ds**2)
+        device = backend.DistanceDensityTable.from_tables(SimpleNamespace(distance=table))
+        for d in (table, device):
+            assert d.lens_pdf_given_source(2.0, 2.0) == 0
+            for distance in (2.0, 5.0):
+                np.testing.assert_allclose(d.lens_pdf_given_source(1.5, distance), pdf[1], rtol=1e-6)
+                np.testing.assert_allclose(d.source_pdf(distance) / d.source_pdf(1.0), distance**2, rtol=1e-6)
+        assert jax.grad(device.lens_pdf_given_source, argnums=1)(1.5, 3.0) == 0
+    np.savetxt(path, raw, header="gapmoe foreground=conditional")
+    with pytest.raises(ValueError, match="Unsupported foreground"):
+        tables.DistanceDensityTable.from_file(path)
+
+
+def test_foreground_event_rate_against_direct_genulens(tmp_path):
+    """Compare distance geometry at common mass and speed, without CMD cuts."""
+    import genulens
+
+    from gapmoe.pre_runner import PreRunner, _genulens_dirs
+    from gapmoe.priors.event_rate import log_event_rate
+
+    l, b = 0.9, -1.5
+    path = tmp_path / "rho.dat"
+    PreRunner()._run_tool(
+        "calc_rho_profile",
+        {"l": l, "b": b, "SOURCE": 0, "Dmin": 100, "Dmax": 16000, "Dstep": 25, "ND": 0},
+        path,
+    )
+    with pytest.warns(UserWarning, match="Legacy distance table"):
+        table = tables.DistanceDensityTable.from_file(path)
+
+    x = np.arange(0.05, 16, 0.1)
+    i, j = np.triu_indices(len(x), 1)
+    dl, ds = x[i], x[j]
+    rate = np.exp([log_event_rate(1, a, b_, 1) for a, b_ in zip(dl, ds)])
+    weight = table.source_pdf_array(ds) * table.lens_pdf_given_source_array(dl, ds) * rate
+    expected = np.average(ds > 9, weights=weight)
+
+    cfg = genulens.Config(l=l, b=b, n_simu=20000, seed=12741)
+    cfg.input_dir = str(_genulens_dirs()[1])
+    cfg.model.nsd.enabled = 0
+    cfg.sampling.small_gamma = 1
+    cfg.sampling.gamma_ds = 2
+    events = genulens.simulate(cfg)
+    a = dict(zip(events.columns, events.to_numpy().T))
+    # Classic gamma_ds=2 uses (D_S + 10 pc)^2. Remove the offset and
+    # the sqrt(M) * mu factors while retaining the importance weights.
+    s = a["D_S"]
+    w = a["wtj"] * (s / (s + 10)) ** 2 / (a["mu_rel"] * np.sqrt(a["M_L"]))
+    w /= w.sum()
+    direct = w @ (s > 9000)
+    se = np.linalg.norm(w * ((s > 9000) - direct))
+    assert abs(expected - direct) < 5 * se

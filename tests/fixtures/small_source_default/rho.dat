@@ -1,3 +1,4 @@
+# gapmoe foreground=joint
 # calc_rho_profile
 # (l, b) = (0.6739, -3.2362) deg
 # Dmin = 100 pc, Dmax = 500 pc, Dstep = 250 pc
