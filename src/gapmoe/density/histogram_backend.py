@@ -54,7 +54,7 @@ class DistanceDensityTable:
     lens_density_total: jnp.ndarray
     lens_cumulative_integral: jnp.ndarray
     source_norm: float
-    foreground_norm: float | None = None
+    foreground_norm: float
     source_tails: bool = True
 
     @classmethod
@@ -97,9 +97,8 @@ class DistanceDensityTable:
         )
 
     def lens_normalization(self, ds_kpc):
-        if self.foreground_norm is not None:
-            return jnp.asarray(self.foreground_norm)
-        return self._lens_integral_until(ds_kpc)
+        """Full sightline normalization. Only the support depends on DS."""
+        return self.foreground_norm
 
     def _lens_integral_until(self, ds_kpc: float) -> jnp.ndarray:
         x, y = self.distance_pc, self.lens_density_total
@@ -1288,12 +1287,8 @@ class HistogramDensity:
         one_d_weights = _trapz_weights_jax(distances)
         dl_weights, ds_weights = jnp.meshgrid(one_d_weights, one_d_weights, indexing="ij")
         p_ds = vmap(self.distance.source_pdf)(distances)
-        lens_norm = vmap(self.distance.lens_normalization)(distances)
-        lens_pdf = jnp.where(
-            lens_norm[None, :] > 0.0,
-            self.distance.lens_density_total[:, None] / lens_norm[None, :],
-            0.0,
-        )
+        norm = self.distance.foreground_norm
+        lens_pdf = jnp.where(norm > 0, self.distance.lens_density_total[:, None] / norm, 0.0)
         weights = dl_weights * ds_weights * p_ds[None, :] * lens_pdf
         weights = jnp.where(valid, weights, 0.0)
 

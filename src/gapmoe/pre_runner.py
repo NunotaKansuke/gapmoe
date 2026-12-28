@@ -250,6 +250,7 @@ class PreRunner:
         }
         rho_options_merged = self._merge_options(rho_base, rho_options)
         rho_cmd = self._run_tool("calc_rho_profile", rho_options_merged, rho_path)
+        rho_path.write_bytes(b"# gapmoe foreground=joint\n" + rho_path.read_bytes())
         commands["rho"] = rho_cmd
 
         table = self._build_forward_source_table(
@@ -524,6 +525,7 @@ class PreRunner:
             "output_dir": str(result.output_dir),
             "mass_path": str(result.mass_path),
             "rho_path": str(result.rho_path),
+            "foreground": "joint",
             "murel_path": str(result.murel_path),
             "source_evidence_path": (
                 str(result.source_evidence_path) if result.source_evidence_path is not None else None

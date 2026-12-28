@@ -74,9 +74,18 @@ Within each mass or distance cell a slope-limited quartic preserves
 both endpoint densities and the trapezoidal probability. Interior knots
 have continuous first derivatives. This guarantee excludes outer joins
 to exponential tails, selection boundaries and physical support limits.
-The joint foreground convention preserves the probability of a lens
-being in front of the source. Only the conditional foreground convention
-renormalizes over the interval from zero to the given source distance.
+Histogram event rates use a fixed lens normalization along the sightline
+and restrict the lens to the foreground. Normalizing separately at each
+source distance would remove the relative abundance of foreground lenses.
+Source volume enters once through either an explicit source count table
+or the conversion of spatial density to counts.
+
+Legacy rho.dat files without the foreground=joint marker now use this
+same convention with a warning. Unsupported markers raise an error.
+To reproduce old fits, retain the original code and tables. If only the
+conditional lens normalization changed, multiply the weight of each draw
+by the original integral of lens density up to its source distance.
+Check weight concentration and chain mixing before using the result.
 
 The relative-motion table has a separate distance grid. Bilinear mixing
 has slope changes at its knots. The density interpolation described above

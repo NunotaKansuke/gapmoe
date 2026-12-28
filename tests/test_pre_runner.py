@@ -69,7 +69,7 @@ def test_pre_runner_uses_genulens_private_tools(monkeypatch, tmp_path: Path) -> 
     )
 
     assert result.mass_path.read_text() == Table.stdout
-    assert result.rho_path.read_text() == Table.stdout
+    assert result.rho_path.read_text() == "# gapmoe foreground=joint\n" + Table.stdout
     assert result.murel_path.read_text() == Table.stdout
     assert [name for name, _ in calls] == ["calc_mass_dist", "calc_rho_profile", "calc_murel_dist"]
     for cmd, key, expected in [(calls[1][1], "SOURCE", "0"), (calls[2][1], "GRID", "1"),

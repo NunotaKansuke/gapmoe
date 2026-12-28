@@ -53,6 +53,7 @@ def test_synthpop_standard_tables_and_separate_source(tmp_path):
     backend = Histogram.from_synthpop(sampler, tmp_path / "field", **options)
     result = backend.pre_run
     assert np.loadtxt(result.mass_path).shape == (80, 13)
+    assert result.rho_path.read_text().startswith("# gapmoe foreground=joint\n")
     assert np.loadtxt(result.rho_path).shape == (3, 37)
     tables = HistogramTables.from_pre_run(result)
     np.testing.assert_allclose(tables.distance.lens_density_by_component[:, 0], 1.0)

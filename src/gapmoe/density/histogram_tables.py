@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from dataclasses import dataclass
 from math import atan2, hypot, isfinite, log, pi
 from pathlib import Path
@@ -85,7 +86,7 @@ class DistanceDensityTable:
     lens_density_total: np.ndarray
     lens_cumulative_integral: np.ndarray
     source_norm: float
-    foreground_norm: float | None = None
+    foreground_norm: float
     source_tails: bool = True
 
     @classmethod
@@ -113,7 +114,16 @@ class DistanceDensityTable:
         # Tables written before the lowercase rename carry "# GAPMOE ...".
         headers = [h.lower() for h in headers]
         explicit_source = "# gapmoe source_base=rhod_s" in headers
-        joint = "# gapmoe foreground=joint" in headers
+        markers = [h for h in headers if h.startswith("# gapmoe foreground")]
+        if any(h != "# gapmoe foreground=joint" for h in markers):
+            raise ValueError(f"Unsupported foreground convention in {path}. Regenerate with Histogram.prepare.")
+        if not markers:
+            warnings.warn(
+                f"Legacy distance table {path} has no foreground marker. "
+                "Using joint lens and source distances. Earlier versions normalized "
+                "lenses separately for each source distance, so posteriors can change.",
+                UserWarning, stacklevel=2,
+            )
         if explicit_source:
             if data.shape[1] != 37:
                 raise ValueError("explicit source base requires eleven rhoD_S columns and total")
@@ -133,7 +143,7 @@ class DistanceDensityTable:
             lens_density_total=lens_density_total,
             lens_cumulative_integral=_cumulative_trapezoid(distance_pc, lens_density_total),
             source_norm=_integral_with_tails(distance_pc, source_density, lower=0.0),
-            foreground_norm=_integral_with_tails(distance_pc, lens_density_total, lower=0.0) if joint else None,
+            foreground_norm=_integral_with_tails(distance_pc, lens_density_total, lower=0.0),
         )
 
     def with_source_evidence(self, evidence: SourceEvidenceGrid) -> "DistanceDensityTable":
@@ -189,7 +199,7 @@ class DistanceDensityTable:
 
     def lens_pdf_given_source_array(self, dl_kpc: np.ndarray, ds_kpc: np.ndarray) -> np.ndarray:
         dl_kpc, ds_kpc = np.broadcast_arrays(dl_kpc, ds_kpc)
-        norm = self.foreground_norm if self.foreground_norm is not None else self._lens_integral_until_array(ds_kpc)
+        norm = self.foreground_norm
         val = _interp_positive_tail_array(dl_kpc * 1000.0, self.distance_pc, self.lens_density_total, lower=0.0)
         out = np.zeros_like(dl_kpc, dtype=float)
         valid = (dl_kpc > 0.0) & (ds_kpc > dl_kpc) & (norm > 0.0)
@@ -197,9 +207,8 @@ class DistanceDensityTable:
         return out
 
     def lens_normalization(self, ds_kpc):
-        if self.foreground_norm is not None:
-            return self.foreground_norm
-        return self._lens_integral_until(ds_kpc)
+        """Full sightline normalization. Only the support depends on DS."""
+        return self.foreground_norm
 
     def _lens_integral_until(self, ds_kpc: float) -> float:
         return float(self._lens_integral_until_array(np.asarray(ds_kpc)))
@@ -853,12 +862,8 @@ class HistogramTables:
         dl_weights, ds_weights = np.meshgrid(one_d_weights, one_d_weights, indexing="ij")
 
         p_ds = np.array([self.distance.source_pdf(x) for x in distances])
-        lens_norm = np.array([self.distance.lens_normalization(x) for x in distances])
-        lens_pdf = np.zeros_like(dl)
-        ok_norm = lens_norm > 0.0
-        lens_pdf[:, ok_norm] = (
-            self.distance.lens_density_total[:, None] / lens_norm[None, ok_norm]
-        )
+        norm = self.distance.foreground_norm
+        lens_pdf = self.distance.lens_density_total[:, None] / norm if norm > 0 else 0.0
         weights = dl_weights * ds_weights * p_ds[None, :] * lens_pdf
         weights = np.where(valid, weights, 0.0)
 
